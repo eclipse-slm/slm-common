@@ -1,4 +1,4 @@
-package org.eclipse.slm.common.aas.repositories.api;
+package org.eclipse.slm.common.aas.repositories.api.submodels;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;

@@ -1,4 +1,4 @@
-package org.eclipse.slm.common.aas.repositories.api;
+package org.eclipse.slm.common.aas.repositories.api.submodels;
 
 import org.eclipse.digitaltwin.aas4j.v3.model.*;
 import org.eclipse.digitaltwin.basyx.core.pagination.CursorResult;

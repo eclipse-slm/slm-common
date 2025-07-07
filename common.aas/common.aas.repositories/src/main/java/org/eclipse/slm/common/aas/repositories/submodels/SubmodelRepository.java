@@ -1,9 +1,8 @@
-package org.eclipse.slm.common.aas.repositories;
+package org.eclipse.slm.common.aas.repositories.submodels;
 
 import java.io.File;
 import java.io.InputStream;
 import java.util.List;
-import java.util.Map;
 
 import org.eclipse.digitaltwin.aas4j.v3.model.OperationVariable;
 import org.eclipse.digitaltwin.aas4j.v3.model.Submodel;
@@ -16,8 +15,8 @@ import org.eclipse.digitaltwin.basyx.core.exceptions.MissingIdentifierException;
 import org.eclipse.digitaltwin.basyx.core.pagination.CursorResult;
 import org.eclipse.digitaltwin.basyx.core.pagination.PaginationInfo;
 import org.eclipse.digitaltwin.basyx.submodelservice.value.SubmodelElementValue;
-import org.eclipse.slm.common.aas.repositories.api.GetSubmodelsValueOnlyResult;
-import org.eclipse.slm.common.aas.repositories.api.SubmodelValueOnly;
+import org.eclipse.slm.common.aas.repositories.api.submodels.GetSubmodelsValueOnlyResult;
+import org.eclipse.slm.common.aas.repositories.api.submodels.SubmodelValueOnly;
 
 public interface SubmodelRepository {
     CursorResult<List<Submodel>> getAllSubmodels(PaginationInfo pInfo);

@@ -1,4 +1,4 @@
-package org.eclipse.slm.common.aas.repositories.api;
+package org.eclipse.slm.common.aas.repositories.api.submodels;
 
 import java.util.Collection;
 import java.util.Map;

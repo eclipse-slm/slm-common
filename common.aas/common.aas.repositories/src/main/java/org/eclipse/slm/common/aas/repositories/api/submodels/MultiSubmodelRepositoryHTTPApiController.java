@@ -1,4 +1,4 @@
-package org.eclipse.slm.common.aas.repositories.api;
+package org.eclipse.slm.common.aas.repositories.api.submodels;
 
 import org.eclipse.digitaltwin.aas4j.v3.model.OperationRequest;
 import org.eclipse.digitaltwin.aas4j.v3.model.OperationResult;
@@ -13,7 +13,7 @@ import org.eclipse.digitaltwin.basyx.http.pagination.PagedResultPagingMetadata;
 import org.eclipse.digitaltwin.basyx.pagination.GetSubmodelElementsResult;
 import org.eclipse.digitaltwin.basyx.submodelrepository.http.pagination.GetSubmodelsResult;
 import org.eclipse.digitaltwin.basyx.submodelservice.value.SubmodelElementValue;
-import org.eclipse.slm.common.aas.repositories.SubmodelRepositoryFactory;
+import org.eclipse.slm.common.aas.repositories.submodels.SubmodelRepositoryFactory;
 import org.eclipse.slm.common.aas.repositories.exceptions.MethodNotImplementedException;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
@@ -24,15 +24,14 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/{aasId}")
-public abstract class MultiSubmodelRepositoryApiHTTPController implements MultiSubmodelRepositoryHTTPApi {
+public abstract class MultiSubmodelRepositoryHTTPApiController implements MultiSubmodelRepositoryHTTPApi {
 
     private SubmodelRepositoryFactory submodelRepositoryFactory;
 
-    public MultiSubmodelRepositoryApiHTTPController(SubmodelRepositoryFactory submodelRepositoryFactory) {
+    public MultiSubmodelRepositoryHTTPApiController(SubmodelRepositoryFactory submodelRepositoryFactory) {
         this.submodelRepositoryFactory = submodelRepositoryFactory;
     }
 

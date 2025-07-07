@@ -1,11 +1,7 @@
-package org.eclipse.slm.common.aas.repositories;
+package org.eclipse.slm.common.aas.repositories.submodels;
 
 import org.eclipse.digitaltwin.aas4j.v3.model.*;
-import org.eclipse.digitaltwin.aas4j.v3.model.impl.DefaultKey;
-import org.eclipse.digitaltwin.aas4j.v3.model.impl.DefaultLangStringTextType;
-import org.eclipse.digitaltwin.aas4j.v3.model.impl.DefaultQualifier;
-import org.eclipse.digitaltwin.aas4j.v3.model.impl.DefaultReference;
-import org.eclipse.digitaltwin.basyx.submodelrepository.client.ConnectedSubmodelRepository;
+import org.eclipse.digitaltwin.aas4j.v3.model.impl.*;
 
 import java.util.ArrayList;
 import java.util.Collections;
