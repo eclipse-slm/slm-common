@@ -17,14 +17,16 @@ import org.springframework.stereotype.Component;
 import java.util.*;
 
 @Component
-public class KeycloakUtil {
+public class KeycloakAdminClient {
 
-    private final static Logger LOG = LoggerFactory.getLogger(KeycloakUtil.class);
+    private final static Logger LOG = LoggerFactory.getLogger(KeycloakAdminClient.class);
 
     private final MultiTenantKeycloakRegistration multiTenantKeycloakRegistration;
 
+    private static final String defaultRealm = "fabos";
+
     @Autowired
-    public KeycloakUtil(MultiTenantKeycloakRegistration multiTenantKeycloakRegistration) {
+    public KeycloakAdminClient(MultiTenantKeycloakRegistration multiTenantKeycloakRegistration) {
         this.multiTenantKeycloakRegistration = multiTenantKeycloakRegistration;
     }
 
@@ -34,9 +36,15 @@ public class KeycloakUtil {
         return realmResource.users().list();
     }
 
-    public RoleRepresentation createRealmRole(String realm, String roleName)
+    public List<RoleRepresentation> getAllRolesOfRealm() {
+        var realmResource = this.getKeycloakRealmResource(KeycloakAdminClient.defaultRealm);
+
+        return realmResource.roles().list();
+    }
+
+    public RoleRepresentation createRealmRole(String roleName)
     {
-        var realmResource = this.getKeycloakRealmResource(realm);
+        var realmResource = this.getKeycloakRealmResource(this.defaultRealm);
         var newRole = new RoleRepresentation();
         newRole.setName(roleName);
         try {
@@ -48,38 +56,33 @@ public class KeycloakUtil {
         return newRole;
     }
 
-    public void createRealmRoleAndAssignToUser(JwtAuthenticationToken jwtAuthenticationToken, String roleName)
+    public void createRealmRoleAndAssignToUser(String userId, String roleName)
     {
         // Create role
-        var realmResource = this.getKeycloakRealmResource(jwtAuthenticationToken);
-        var realmName = KeycloakTokenUtil.getRealm(jwtAuthenticationToken);
-        var createdRole = this.createRealmRole(realmName, roleName);
+        var realmResource = this.getKeycloakRealmResource(KeycloakAdminClient.defaultRealm);
+        var createdRole = this.createRealmRole(roleName);
         // Add user to newly created role
-        var userId = jwtAuthenticationToken.getToken().getSubject();
         var userResource = realmResource.users().get(userId);
         createdRole = realmResource.roles().get(createdRole.getName()).toRepresentation();
         userResource.roles().realmLevel().add(Arrays.asList(createdRole));
     }
 
-    public void deleteRealmRoles(JwtAuthenticationToken jwtAuthenticationToken, List<String> realmRoleNames) {
+    public void assignRealmRoleToUser(String roleName, String userId) {
+        var realmResource = this.getKeycloakRealmResource(KeycloakAdminClient.defaultRealm);
+        var userResource = realmResource.users().get(userId);
+        var realmRole = realmResource.roles().get(roleName).toRepresentation();
+        userResource.roles().realmLevel().add(Arrays.asList(realmRole));
+    }
+
+    public void deleteRealmRoles(List<String> realmRoleNames) {
         realmRoleNames
                 .stream()
-                .forEach(realmRole -> deleteRealmRole(jwtAuthenticationToken, realmRole));
+                .forEach(realmRole -> deleteRealmRole(realmRole));
     }
 
-    public void deleteRealmRole(JwtAuthenticationToken jwtAuthenticationToken, String roleName)
+    public void deleteRealmRole(String roleName)
     {
-        var realmResource = getKeycloakRealmResource(jwtAuthenticationToken);
-        try {
-            realmResource.roles().deleteRole(roleName);
-        } catch(Exception e) {
-            LOG.info("Error deleting role '" + roleName + "': " + e);
-        }
-    }
-
-    public void deleteRealmRoleAsAdmin(JwtAuthenticationToken jwtAuthenticationToken, String roleName)
-    {
-        var realmResource = getKeycloakRealmResource(jwtAuthenticationToken);
+        var realmResource = getKeycloakRealmResource(KeycloakAdminClient.defaultRealm);
         try {
             realmResource.roles().deleteRole(roleName);
         } catch(Exception e) {
@@ -193,5 +196,36 @@ public class KeycloakUtil {
         else {
             throw new KeycloakGroupNotFoundException(keycloakGroupName);
         }
+    }
+
+    public List<String> getUserIdsAssignedToRole(String roleName) {
+        var userIds = new ArrayList<String>();
+
+        var realmResource = this.getKeycloakRealmResource(defaultRealm);
+        var roleRepresentation = realmResource.roles().get(roleName).toRepresentation();
+
+        if (roleRepresentation != null) {
+            var users = realmResource.roles().get(roleName).getRoleUserMembers();
+            users.forEach(user -> userIds.add(user.getId()));
+
+            LOG.debug("Users with role '" + roleName + "': " + users);
+        } else {
+            LOG.warn("Role '" + roleName + "' not found in realm '" + defaultRealm + "'");
+        }
+
+        return userIds;
+    }
+
+    public List<String> getAllUserIds() {
+        var userIds = new ArrayList<String>();
+        var realmResource = this.getKeycloakRealmResource(defaultRealm);
+        var users = realmResource.users().list();
+
+        for (UserRepresentation user : users) {
+            userIds.add(user.getId());
+        }
+
+        LOG.debug("All user IDs in realm '" + defaultRealm + "': " + userIds);
+        return userIds;
     }
 }
