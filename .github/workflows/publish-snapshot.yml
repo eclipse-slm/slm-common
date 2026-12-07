@@ -1,0 +1,42 @@
+name: Publish Snapshot package to the Maven Central Repository
+on:
+  workflow_call:
+    secrets:
+      GPG_PRIVATE_KEY:
+        required: true
+      GPG_PASSPHRASE:
+        required: true
+      CENTRAL_SONATYPE_TOKEN_USERNAME:
+        required: true
+      CENTRAL_SONATYPE_TOKEN_PASSWORD:
+        required: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Maven Central Repository
+        uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          server-id: central
+          server-username: MAVEN_USERNAME
+          server-password: MAVEN_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      - name: Check that the version is a snapshot
+        # Releases are published by release.yml from a tag, never by this workflow
+        run: |
+          VERSION=$(mvn --batch-mode -q help:evaluate -Dexpression=project.version -DforceStdout)
+          [[ "$VERSION" == *-SNAPSHOT ]] || { echo "Version $VERSION is not a snapshot" >&2; exit 1; }
+      - name: Publish package
+        # Maven >= 3.10 scopes credentials to the origins declared for the server id, and setup-java does not
+        # declare https://central.sonatype.com yet; credentialScope=id restores the id-only matching.
+        # Replace by mvn-server-repository-origins once actions/setup-java#1282 is released.
+        run: mvn --batch-mode deploy -DskipTests -Dgpg.skip=false -Dmaven.repository.credentialScope=id
+        env:
+          MAVEN_USERNAME: ${{ secrets.CENTRAL_SONATYPE_TOKEN_USERNAME }}
+          MAVEN_PASSWORD: ${{ secrets.CENTRAL_SONATYPE_TOKEN_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
