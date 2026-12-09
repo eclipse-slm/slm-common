@@ -75,7 +75,7 @@ class ProvidedServicesParserTest {
         assertThat(itf.security()).isEqualTo(SecurityScheme.BEARER);
 
         var none = ProvidedServicesParser.parse(Map.of("version", 1, "services", List.of()));
-        assertThat(none.isEmpty()).isTrue();
+        assertThat(none.hasInterfaces()).isFalse();
     }
 
     @Test

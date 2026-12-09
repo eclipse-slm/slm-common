@@ -21,8 +21,9 @@ public record ProvidedServices(int version, List<ProvidedService> services) {
         return new ProvidedServices(ProvidedServicesParser.CURRENT_VERSION, List.of());
     }
 
-    public boolean isEmpty() {
-        return services.stream().allMatch(s -> s.interfaces().isEmpty());
+    /** Whether any service has an interface (not named {@code isEmpty}, so that JSON mappers do not see a property). */
+    public boolean hasInterfaces() {
+        return services.stream().anyMatch(s -> !s.interfaces().isEmpty());
     }
 
     /**
