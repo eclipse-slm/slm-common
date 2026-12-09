@@ -8,6 +8,7 @@ import org.eclipse.slm.common.keycloak.config.exceptions.KeycloakGroupRuntimeExc
 import org.eclipse.slm.common.keycloak.config.exceptions.KeycloakUserNotFoundException;
 import org.eclipse.slm.common.keycloak.config.exceptions.KeycloakUserRuntimeException;
 import org.eclipse.slm.common.utils.keycloak.KeycloakTokenUtil;
+import jakarta.ws.rs.NotFoundException;
 import org.keycloak.admin.client.resource.RealmResource;
 import org.keycloak.representations.idm.CredentialRepresentation;
 import org.keycloak.representations.idm.GroupRepresentation;
@@ -337,33 +338,26 @@ public class KeycloakAdminClient {
         realmResource.users().get(keycloakUserId).remove();
     }
 
+    /**
+     * Ids of the members of the group with the full path (e.g. {@code /users/<id>}). Looks the group up by its path:
+     * since Keycloak 23 the group list only contains top level groups without their sub groups, so a search through
+     * that list never found sub groups like the personal groups of the users.
+     */
     public List<String> getUserIdsByGroupPath(String realm, String groupPath) {
         var realmResource = getKeycloakRealmResource(realm);
-        var allGroups = realmResource.groups().groups();
-        var group = findGroupByPath(allGroups, groupPath);
+        GroupRepresentation group;
+        try {
+            group = realmResource.getGroupByPath(groupPath);
+        } catch (NotFoundException e) {
+            group = null;
+        }
         if (group == null) {
             LOG.warn("Group not found by path '{}' in realm '{}'", groupPath, realm);
             return List.of();
         }
-        return realmResource.groups().group(group.getId()).members()
+        return realmResource.groups().group(group.getId()).members(0, Integer.MAX_VALUE)
                 .stream()
                 .map(UserRepresentation::getId)
                 .collect(Collectors.toList());
-    }
-
-    private GroupRepresentation findGroupByPath(
-            List<GroupRepresentation> groups, String path) {
-        for (var group : groups) {
-            if (path.equals(group.getPath())) {
-                return group;
-            }
-            if (group.getSubGroups() != null && !group.getSubGroups().isEmpty()) {
-                var found = findGroupByPath(group.getSubGroups(), path);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
     }
 }
