@@ -9,6 +9,7 @@ import org.eclipse.slm.common.keycloak.config.exceptions.KeycloakUserNotFoundExc
 import org.eclipse.slm.common.keycloak.config.exceptions.KeycloakUserRuntimeException;
 import org.eclipse.slm.common.utils.keycloak.KeycloakTokenUtil;
 import jakarta.ws.rs.NotFoundException;
+import org.keycloak.admin.client.CreatedResponseUtil;
 import org.keycloak.admin.client.resource.RealmResource;
 import org.keycloak.representations.idm.CredentialRepresentation;
 import org.keycloak.representations.idm.GroupRepresentation;
@@ -45,9 +46,12 @@ public class KeycloakAdminClient {
 
     public UserRepresentation createUser(String realm, UserRepresentation userRepresentation) throws KeycloakUserRuntimeException {
         var realmResource = this.getKeycloakRealmResource(realm);
-        try {
-            var userCreateResponse = realmResource.users().create(userRepresentation);
-            return realmResource.users().search(userRepresentation.getUsername()).get(0);
+        try (var userCreateResponse = realmResource.users().create(userRepresentation)) {
+            // Take the id from the response instead of searching by username: the user search of Keycloak also
+            // matches users whose name only contains the given one, and a failed create (e.g. existing user) would
+            // otherwise return another user.
+            var userId = CreatedResponseUtil.getCreatedId(userCreateResponse);
+            return realmResource.users().get(userId).toRepresentation();
         } catch(Exception e) {
             throw new KeycloakUserRuntimeException("Error creating user '" + userRepresentation.getUsername() + "'", e);
         }
@@ -136,28 +140,9 @@ public class KeycloakAdminClient {
         var user = realmResource.users().get(userId.toString());
 
         if (user != null) {
-            var filteredGroups = realmResource.groups().groups(keycloakGroupName, 0, 1);
-            if (!filteredGroups.isEmpty()) {
-                GroupRepresentation userGroup;
-                if (!filteredGroups.get(0).getName().equals(keycloakGroupName)) {
-                    var parentGroup = filteredGroups.get(0);
-                    var childGroupOptional = parentGroup.getSubGroups().stream()
-                            .filter(g -> g.getName().equals(keycloakGroupName))
-                            .findFirst();
-                    if (childGroupOptional.isEmpty()) {
-                        throw new KeycloakGroupNotFoundException(keycloakGroupName);
-                    } else {
-                        userGroup = childGroupOptional.get();
-                    }
-                }
-                else {
-                    userGroup = filteredGroups.get(0);
-                }
-                user.joinGroup(userGroup.getId());
-            }
-            else {
-                throw new KeycloakGroupNotFoundException(keycloakGroupName);
-            }
+            var userGroup = findGroupByName(realmResource, keycloakGroupName)
+                    .orElseThrow(() -> new KeycloakGroupNotFoundException(keycloakGroupName));
+            user.joinGroup(userGroup.getId());
         }
         else {
             throw new KeycloakUserNotFoundException(userId);
@@ -217,13 +202,10 @@ public class KeycloakAdminClient {
             throws KeycloakGroupNotFoundException, KeycloakGroupRuntimeException {
         var realmResource = this.getKeycloakRealmResource(realm);
 
-        var matchingGroups = realmResource.groups().groups(parentGroupname, 0, 1);
-        if (matchingGroups.isEmpty()) {
-            throw new KeycloakGroupNotFoundException(parentGroupname);
-        }
+        var parentGroup = findTopLevelGroup(realmResource, parentGroupname)
+                .orElseThrow(() -> new KeycloakGroupNotFoundException(parentGroupname));
 
         try {
-            var parentGroup = matchingGroups.get(0);
             var childGroup = new GroupRepresentation();
             childGroup.setName(groupName);
             childGroup.setDescription(groupDescription);
@@ -238,13 +220,10 @@ public class KeycloakAdminClient {
             throws KeycloakGroupNotFoundException, KeycloakGroupRuntimeException {
         var realmResource = this.getKeycloakRealmResource(defaultRealm);
 
-        var matchingGroups = realmResource.groups().groups(groupname, 0, 1);
-        if (matchingGroups.isEmpty()) {
-            throw new KeycloakGroupNotFoundException(groupname);
-        }
+        var foundGroup = findTopLevelGroup(realmResource, groupname)
+                .orElseThrow(() -> new KeycloakGroupNotFoundException(groupname));
 
         try {
-            var foundGroup = matchingGroups.get(0);
             realmResource.groups().group(foundGroup.getId()).remove();
         } catch(Exception e) {
             throw new KeycloakGroupRuntimeException("Error deleting group '" + groupname + "'", e);
@@ -255,11 +234,8 @@ public class KeycloakAdminClient {
             throws KeycloakGroupNotFoundException, KeycloakGroupRuntimeException {
         var realmResource = this.getKeycloakRealmResource(realm);
 
-        var matchingGroups = realmResource.groups().groups(parentGroupname, 0, 1);
-        if (matchingGroups.isEmpty()) {
-            throw new KeycloakGroupNotFoundException(parentGroupname);
-        }
-        var parentGroup = matchingGroups.get(0);
+        var parentGroup = findTopLevelGroup(realmResource, parentGroupname)
+                .orElseThrow(() -> new KeycloakGroupNotFoundException(parentGroupname));
 
         var childGroups = realmResource.groups()
                 .group(parentGroup.getId())
@@ -297,15 +273,62 @@ public class KeycloakAdminClient {
         return userIds;
     }
 
+    /**
+     * Id of the user with exactly this username (case-insensitive, Keycloak stores usernames in lower case). The plain
+     * user search of Keycloak also matches users whose name only contains the given one, so it is not used here.
+     */
     public String getUserId(String username) throws KeycloakUserNotFoundException {
         var realmResource = this.getKeycloakRealmResource(defaultRealm);
-        var users = realmResource.users().search(username);
 
-        if (users.isEmpty()) {
-            throw new KeycloakUserNotFoundException(username);
+        return findUserByUsername(realmResource, username)
+                .map(UserRepresentation::getId)
+                .orElseThrow(() -> new KeycloakUserNotFoundException(username));
+    }
+
+    private static Optional<UserRepresentation> findUserByUsername(RealmResource realmResource, String username) {
+        if (username == null || username.isBlank()) {
+            return Optional.empty();
         }
+        return realmResource.users().searchByUsername(username, true)
+                .stream()
+                .filter(user -> username.equalsIgnoreCase(user.getUsername()))
+                .findFirst();
+    }
 
-        return users.get(0).getId();
+    /**
+     * Top level group with exactly this name. The group search of Keycloak matches substrings unless {@code exact} is
+     * set, and even then also returns top level groups that only have a matching sub group.
+     */
+    private static Optional<GroupRepresentation> findTopLevelGroup(RealmResource realmResource, String groupName) {
+        return searchGroupsExact(realmResource, groupName)
+                .stream()
+                .filter(group -> groupName.equals(group.getName()))
+                .findFirst();
+    }
+
+    /**
+     * Group with exactly this name: a top level group if there is one, otherwise the first sub group with this name
+     * (breadth first).
+     */
+    private static Optional<GroupRepresentation> findGroupByName(RealmResource realmResource, String groupName) {
+        var toVisit = new ArrayDeque<GroupRepresentation>(searchGroupsExact(realmResource, groupName));
+        while (!toVisit.isEmpty()) {
+            var group = toVisit.poll();
+            if (groupName.equals(group.getName())) {
+                return Optional.of(group);
+            }
+            if (group.getSubGroups() != null) {
+                toVisit.addAll(group.getSubGroups());
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static List<GroupRepresentation> searchGroupsExact(RealmResource realmResource, String groupName) {
+        if (groupName == null || groupName.isBlank()) {
+            return List.of();
+        }
+        return realmResource.groups().groups(groupName, true, 0, Integer.MAX_VALUE, true);
     }
 
     public List<String> getAllUserIds() {
