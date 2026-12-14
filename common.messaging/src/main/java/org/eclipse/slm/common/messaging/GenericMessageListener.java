@@ -86,12 +86,13 @@ public abstract class GenericMessageListener<T extends AbstractEventMessage> imp
     }
 
     /**
-     * Creates the queue of this listener. Default: non-durable (and neither exclusive nor auto-delete). Existing
-     * queues keep their arguments, so overriding this for an already deployed queue name fails with
-     * {@code PRECONDITION_FAILED}.
+     * Creates the queue of this listener. Default: durable (neither exclusive nor auto-delete). RabbitMQ 4.3+
+     * refuses transient non-exclusive queues by default (deprecated feature {@code transient_nonexcl_queues}), and the
+     * queue is shared by all instances of the service, so it cannot be exclusive. Existing queues keep their
+     * arguments, so overriding this for an already deployed queue name fails with {@code PRECONDITION_FAILED}.
      */
     protected Queue createQueue(String queueName) {
-        return new Queue(queueName, false);
+        return QueueBuilder.durable(queueName).build();
     }
 
     /**
