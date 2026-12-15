@@ -6,6 +6,7 @@
 
     <groupId>org.eclipse.slm</groupId>
     <artifactId>common.utils</artifactId>
+    <name>Eclipse SLM - common.utils</name>
     <version>${revision}</version>
     <packaging>pom</packaging>
 

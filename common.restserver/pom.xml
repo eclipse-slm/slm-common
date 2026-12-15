@@ -5,6 +5,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <artifactId>common.restserver</artifactId>
+
+    <name>Eclipse SLM - common.restserver</name>
     <version>${revision}</version>
     <packaging>jar</packaging>
 

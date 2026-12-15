@@ -5,6 +5,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <artifactId>common.access-check</artifactId>
+
+    <name>Eclipse SLM - common.access-check</name>
     <version>${revision}</version>
     <description>For services that serve submodels of SLM resources themselves (e.g. prometheus-aas): asks the
         Resource Management which resources the caller may read (cached), and validates the Keycloak tokens of the

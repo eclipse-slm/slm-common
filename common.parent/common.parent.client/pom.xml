@@ -5,6 +5,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <artifactId>common.parent.client</artifactId>
+
+    <name>Eclipse SLM - common.parent.client</name>
     <packaging>jar</packaging>
 
     <parent>

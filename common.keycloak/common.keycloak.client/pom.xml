@@ -5,6 +5,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <artifactId>common.keycloak.client</artifactId>
+
+    <name>Eclipse SLM - common.keycloak.client</name>
     <version>${revision}</version>
     <packaging>jar</packaging>
 

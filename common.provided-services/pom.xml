@@ -5,6 +5,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <artifactId>common.provided-services</artifactId>
+
+    <name>Eclipse SLM - common.provided-services</name>
     <version>${revision}</version>
     <description>The services and interfaces that playbooks report back (slm_services): model, validation and the
         mapping to the Asset Interfaces Description (AID) of the AAS SDK.</description>
