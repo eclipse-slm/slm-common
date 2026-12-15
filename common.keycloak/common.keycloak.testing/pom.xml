@@ -5,6 +5,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <artifactId>common.keycloak.testing</artifactId>
+
+    <name>Eclipse SLM - common.keycloak.testing</name>
     <version>${revision}</version>
     <packaging>jar</packaging>
 

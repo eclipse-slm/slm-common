@@ -5,6 +5,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <artifactId>common.minio.model</artifactId>
+
+    <name>Eclipse SLM - common.minio.model</name>
     <version>${revision}</version>
     <packaging>jar</packaging>
 

@@ -723,6 +723,8 @@
                 <version>1.10.1</version>
                 <configuration>
                     <updatePomFile>true</updatePomFile>
+                    <!-- ossrh keeps name, description, url, scm and developers, which Maven Central requires -->
+                    <flattenMode>ossrh</flattenMode>
                 </configuration>
                 <executions>
                     <execution>
