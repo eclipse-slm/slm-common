@@ -30,7 +30,7 @@ Versions follow semantic versioning, starting with `1.0.0`; snapshots are publis
 <dependency>
     <groupId>org.eclipse.slm</groupId>
     <artifactId>common.parent.service</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.0.0</version>
 </dependency>
 ```
 
