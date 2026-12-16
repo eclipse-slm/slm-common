@@ -57,4 +57,17 @@ public class KeycloakTokenUtilTest {
 
         assertFalse(KeycloakTokenUtil.isAdmin(token));
     }
+
+    @Test
+    public void isSystemTrueButNotAdminForSystemRole() {
+        var token = tokenWith(Map.of("sub", "sa"), "slm-system");
+
+        assertTrue(KeycloakTokenUtil.isSystem(token));
+        assertFalse(KeycloakTokenUtil.isAdmin(token));
+    }
+
+    @Test
+    public void isSystemFalseForAdminRole() {
+        assertFalse(KeycloakTokenUtil.isSystem(tokenWith(Map.of("sub", "user"), "slm-admin")));
+    }
 }

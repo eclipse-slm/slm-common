@@ -28,7 +28,7 @@ public class AccessControlService {
 
     public boolean hasAccess(
             String objectType, UUID objectId, UserContext userContext) {
-        if (userContext.isAdmin()) {
+        if (userContext.isAdmin() || userContext.isSystem()) {
             return true;
         }
         if (userContext.getGroups().isEmpty()) {
@@ -44,7 +44,7 @@ public class AccessControlService {
      */
     public Optional<Set<UUID>> getAccessibleObjectIds(
             UserContext userContext, String objectType) {
-        if (userContext.isAdmin()) {
+        if (userContext.isAdmin() || userContext.isSystem()) {
             return Optional.empty();
         }
         if (userContext.getGroups().isEmpty()) {

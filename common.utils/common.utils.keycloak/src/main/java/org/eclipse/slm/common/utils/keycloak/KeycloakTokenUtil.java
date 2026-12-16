@@ -26,6 +26,9 @@ public class KeycloakTokenUtil {
 
     public static final String ROLE_SLM_ADMIN = "ROLE_slm-admin";
 
+    /** Narrow role of the service account of Service Management for jobs without user token; no admin rights. */
+    public static final String ROLE_SLM_SYSTEM = "ROLE_slm-system";
+
     @SuppressWarnings("unchecked")
     public static Set<String> getGroups(JwtAuthenticationToken jwtAuthenticationToken) {
         var claim = jwtAuthenticationToken.getToken().getClaim("groups");
@@ -38,6 +41,11 @@ public class KeycloakTokenUtil {
     public static boolean isAdmin(JwtAuthenticationToken jwtAuthenticationToken) {
         return jwtAuthenticationToken.getAuthorities().stream()
                 .anyMatch(a -> ROLE_SLM_ADMIN.equals(a.getAuthority()));
+    }
+
+    public static boolean isSystem(JwtAuthenticationToken jwtAuthenticationToken) {
+        return jwtAuthenticationToken.getAuthorities().stream()
+                .anyMatch(a -> ROLE_SLM_SYSTEM.equals(a.getAuthority()));
     }
 
     public static String getUserUuid(JwtAuthenticationToken jwtAuthenticationToken) {

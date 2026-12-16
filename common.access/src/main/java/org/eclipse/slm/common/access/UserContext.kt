@@ -6,14 +6,17 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 data class UserContext @JvmOverloads constructor(
     val groups: Set<String>,
     val isAdmin: Boolean,
-    val accessToken: String = ""
+    val accessToken: String = "",
+    /** Role slm-system: reads and executes everything, but is not an admin (admin-only functions stay closed). */
+    val isSystem: Boolean = false
 ) {
     companion object {
         @JvmStatic
         fun fromJwt(jwt: JwtAuthenticationToken): UserContext = UserContext(
             KeycloakTokenUtil.getGroups(jwt),
             KeycloakTokenUtil.isAdmin(jwt),
-            KeycloakTokenUtil.getToken(jwt)
+            KeycloakTokenUtil.getToken(jwt),
+            KeycloakTokenUtil.isSystem(jwt)
         )
     }
 }
