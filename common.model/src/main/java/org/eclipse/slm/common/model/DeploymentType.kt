@@ -4,5 +4,6 @@ enum class DeploymentType {
     DOCKER_CONTAINER,
     DOCKER_COMPOSE,
     KUBERNETES,
-    CODESYS
+    CODESYS,
+    FILE_ARCHIVE
 }
