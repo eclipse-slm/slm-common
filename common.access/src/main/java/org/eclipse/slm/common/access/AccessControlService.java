@@ -26,9 +26,20 @@ public class AccessControlService {
         return policyRepository.save(policy);
     }
 
+    /** Access to change or delete an object ({@link AccessMode#WRITE}): only admins bypass the policies. */
     public boolean hasAccess(
             String objectType, UUID objectId, UserContext userContext) {
-        if (userContext.isAdmin() || userContext.isSystem()) {
+        return hasAccess(objectType, objectId, userContext, AccessMode.WRITE);
+    }
+
+    /**
+     * Access in the given mode. The policies grant the same access for every mode; only the bypass differs: admins
+     * bypass for every mode, the system role ({@link UserContext#isSystem()}) only for {@link AccessMode#READ} and
+     * {@link AccessMode#EXECUTE}.
+     */
+    public boolean hasAccess(
+            String objectType, UUID objectId, UserContext userContext, AccessMode mode) {
+        if (bypasses(userContext, mode)) {
             return true;
         }
         if (userContext.getGroups().isEmpty()) {
@@ -44,7 +55,13 @@ public class AccessControlService {
      */
     public Optional<Set<UUID>> getAccessibleObjectIds(
             UserContext userContext, String objectType) {
-        if (userContext.isAdmin() || userContext.isSystem()) {
+        return getAccessibleObjectIds(userContext, objectType, AccessMode.WRITE);
+    }
+
+    /** As {@link #hasAccess(String, UUID, UserContext, AccessMode)}, for lists of objects. */
+    public Optional<Set<UUID>> getAccessibleObjectIds(
+            UserContext userContext, String objectType, AccessMode mode) {
+        if (bypasses(userContext, mode)) {
             return Optional.empty();
         }
         if (userContext.getGroups().isEmpty()) {
@@ -52,6 +69,11 @@ public class AccessControlService {
         }
         return Optional.of(policyRepository.findAccessibleObjectIds(
                 userContext.getGroups(), objectType));
+    }
+
+    private static boolean bypasses(UserContext userContext, AccessMode mode) {
+        return userContext.isAdmin()
+                || (userContext.isSystem() && mode != AccessMode.WRITE);
     }
 
     public Set<String> getSubjectsForObject(String objectType, UUID objectId) {

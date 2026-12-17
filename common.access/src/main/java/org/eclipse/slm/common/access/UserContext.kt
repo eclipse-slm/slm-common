@@ -7,7 +7,7 @@ data class UserContext @JvmOverloads constructor(
     val groups: Set<String>,
     val isAdmin: Boolean,
     val accessToken: String = "",
-    /** Role slm-system: reads and executes everything, but is not an admin (admin-only functions stay closed). */
+    /** Role slm-system: may read and execute everything ({@code AccessMode.READ/EXECUTE}), but not change or delete; not an admin. */
     val isSystem: Boolean = false
 ) {
     companion object {
