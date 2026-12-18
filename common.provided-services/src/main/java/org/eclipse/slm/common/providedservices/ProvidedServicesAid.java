@@ -2,6 +2,7 @@ package org.eclipse.slm.common.providedservices;
 
 import org.eclipse.digitaltwin.aas4j.v3.model.DataTypeDefXsd;
 import org.eclipse.digitaltwin.aas4j.v3.model.impl.DefaultQualifier;
+import org.eclipse.slm.aas.model.aid.AidDataPoint;
 import org.eclipse.slm.aas.model.aid.AidInterfaceSpec;
 import org.eclipse.slm.aas.model.aid.AidProtocol;
 import org.eclipse.slm.aas.model.aid.AidSecurityScheme;
@@ -46,10 +47,15 @@ public final class ProvidedServicesAid {
             for (var itf : service.interfaces()) {
                 result.add(new AidInterfaceSpec(interfaceIdShort(service.name(), itf.id()), service.name(),
                         protocol(itf.protocol()), host, itf.port(), itf.path(), itf.contentType(), itf.purposes(),
-                        security(itf.security()), List.of(qualifier)));
+                        security(itf.security()), List.of(qualifier), dataPoints(itf)));
             }
         }
         return result;
+    }
+
+    private static List<AidDataPoint> dataPoints(ProvidedServices.ServiceInterface itf) {
+        return itf.dataPoints().stream()
+                .map(d -> new AidDataPoint(d.id(), d.address(), d.valueType(), d.unit(), d.writable())).toList();
     }
 
     private static AidProtocol protocol(Protocol protocol) {
@@ -60,6 +66,7 @@ public final class ProvidedServicesAid {
             case MQTTS -> AidProtocol.MQTTS;
             case MODBUS_TCP -> AidProtocol.MODBUS_TCP;
             case OPCUA -> AidProtocol.OPCUA;
+            case TCP -> AidProtocol.TCP;
         };
     }
 

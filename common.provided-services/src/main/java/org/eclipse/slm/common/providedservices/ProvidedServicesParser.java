@@ -1,5 +1,6 @@
 package org.eclipse.slm.common.providedservices;
 
+import org.eclipse.slm.common.providedservices.ProvidedServices.DataPoint;
 import org.eclipse.slm.common.providedservices.ProvidedServices.ProvidedService;
 import org.eclipse.slm.common.providedservices.ProvidedServices.Protocol;
 import org.eclipse.slm.common.providedservices.ProvidedServices.SecurityScheme;
@@ -25,12 +26,18 @@ import java.util.regex.Pattern;
  *     - name: node_exporter
  *       interfaces:
  *         - id: metrics
- *           protocol: http          # http | https | mqtt | mqtts | modbus-tcp | opcua
+ *           protocol: http          # http | https | mqtt | mqtts | modbus-tcp | opcua | tcp
  *           port: 9100
  *           path: /metrics          # http(s) only, optional
  *           content_type: text/plain
  *           purposes: [prometheus-metrics]
  *           security: nosec         # nosec | basic | bearer
+ *           data_points:            # optional
+ *             - id: temperature     # ^[A-Za-z][A-Za-z0-9_]{0,63}$, unique within the interface
+ *               address: ns=2;s=Temp   # where the value is, interpreted by the protocol
+ *               value_type: number  # string | number | integer | boolean, optional
+ *               unit: Cel           # optional
+ *               writable: false     # optional, default false
  * }</pre>
  */
 public final class ProvidedServicesParser {
@@ -45,7 +52,10 @@ public final class ProvidedServicesParser {
     private static final Set<String> ROOT_KEYS = Set.of("version", "services");
     private static final Set<String> SERVICE_KEYS = Set.of("name", "interfaces");
     private static final Set<String> INTERFACE_KEYS = Set.of("id", "protocol", "port", "path", "content_type",
-            "purposes", "security");
+            "purposes", "security", "data_points");
+    private static final Set<String> DATA_POINT_KEYS = Set.of("id", "address", "value_type", "unit", "writable");
+    private static final Pattern DATA_POINT_ID = Pattern.compile("^[A-Za-z][A-Za-z0-9_]{0,63}$");
+    private static final Set<String> VALUE_TYPES = Set.of("string", "number", "integer", "boolean");
 
     private ProvidedServicesParser() {
     }
@@ -129,7 +139,48 @@ public final class ProvidedServicesParser {
         }
         var security = map.get("security") == null ? SecurityScheme.NOSEC
                 : enumValue(map.get("security"), path + ".security", SecurityScheme.values(), false);
-        return new ServiceInterface(id, protocol, port, httpPath, contentType, purposes, security);
+        var dataPoints = new ArrayList<DataPoint>();
+        if (map.get("data_points") != null) {
+            var list = list(map.get("data_points"), path + ".data_points");
+            var ids = new HashSet<String>();
+            for (var i = 0; i < list.size(); i++) {
+                var dp = parseDataPoint(list.get(i), path + ".data_points[" + i + "]");
+                if (!ids.add(dp.id())) {
+                    throw new InvalidProvidedServicesException(path + ".data_points[" + i + "].id",
+                            "duplicate data point id '" + dp.id() + "'");
+                }
+                dataPoints.add(dp);
+            }
+        }
+        return new ServiceInterface(id, protocol, port, httpPath, contentType, purposes, security, dataPoints);
+    }
+
+    private static DataPoint parseDataPoint(Object value, String path) throws InvalidProvidedServicesException {
+        var map = map(value, path);
+        checkKeys(map, DATA_POINT_KEYS, path);
+        var id = string(map.get("id"), path + ".id");
+        if (!DATA_POINT_ID.matcher(id).matches()) {
+            throw new InvalidProvidedServicesException(path + ".id", "'" + id + "' must match " + DATA_POINT_ID.pattern());
+        }
+        var address = string(map.get("address"), path + ".address");
+        String valueType = null;
+        if (map.get("value_type") != null) {
+            valueType = string(map.get("value_type"), path + ".value_type");
+            if (!VALUE_TYPES.contains(valueType)) {
+                throw new InvalidProvidedServicesException(path + ".value_type",
+                        "'" + valueType + "' is not one of string, number, integer, boolean");
+            }
+        }
+        var unit = map.get("unit") == null ? null : string(map.get("unit"), path + ".unit");
+        var writable = false;
+        if (map.get("writable") != null) {
+            if (!(map.get("writable") instanceof Boolean b)) {
+                throw new InvalidProvidedServicesException(path + ".writable",
+                        "expected a boolean, was " + describe(map.get("writable")));
+            }
+            writable = b;
+        }
+        return new DataPoint(id, address, valueType, unit, writable);
     }
 
     private static void checkKeys(Map<?, ?> map, Set<String> allowed, String path) throws InvalidProvidedServicesException {

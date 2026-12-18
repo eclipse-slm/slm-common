@@ -49,20 +49,46 @@ public record ProvidedServices(int version, List<ProvidedService> services) {
      * @param contentType content type; {@code null}: none
      * @param purposes    what the interface is for, as IRIs (short names are expanded by the parser)
      * @param security    security scheme
+     * @param dataPoints  values that can be read or written at the interface; empty: none
      */
     public record ServiceInterface(String id, Protocol protocol, int port, String path, String contentType,
-                                   List<String> purposes, SecurityScheme security) {
+                                   List<String> purposes, SecurityScheme security, List<DataPoint> dataPoints) {
         public ServiceInterface {
             Objects.requireNonNull(id, "id");
             Objects.requireNonNull(protocol, "protocol");
             purposes = purposes == null ? List.of() : List.copyOf(purposes);
             security = security == null ? SecurityScheme.NOSEC : security;
+            dataPoints = dataPoints == null ? List.of() : List.copyOf(dataPoints);
+        }
+
+        /** An interface without data points. */
+        public ServiceInterface(String id, Protocol protocol, int port, String path, String contentType,
+                                List<String> purposes, SecurityScheme security) {
+            this(id, protocol, port, path, contentType, purposes, security, List.of());
+        }
+    }
+
+    /**
+     * A data point of an interface (an OPC UA node, a Modbus register, a topic, ...).
+     *
+     * @param id        id, {@code ^[A-Za-z][A-Za-z0-9_]{0,63}$}, unique within the interface
+     * @param address   where the value is; interpreted by the protocol
+     * @param valueType {@code string}, {@code number}, {@code integer} or {@code boolean}; {@code null}: unknown
+     * @param unit      unit; {@code null}: none
+     * @param writable  whether the value can be written
+     */
+    public record DataPoint(String id, String address, String valueType, String unit, boolean writable) {
+        public DataPoint {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(address, "address");
         }
     }
 
     /** The protocols of an interface; {@link #value()} is the spelling in {@code slm_services}. */
     public enum Protocol {
-        HTTP("http"), HTTPS("https"), MQTT("mqtt"), MQTTS("mqtts"), MODBUS_TCP("modbus-tcp"), OPCUA("opcua");
+        HTTP("http"), HTTPS("https"), MQTT("mqtt"), MQTTS("mqtts"), MODBUS_TCP("modbus-tcp"), OPCUA("opcua"),
+        /** Raw TCP (any socket protocol without a standard binding). */
+        TCP("tcp");
 
         private final String value;
 
