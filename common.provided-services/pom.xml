@@ -20,7 +20,7 @@
     <dependencies>
         <dependency>
             <groupId>org.eclipse.slm</groupId>
-            <artifactId>aas.model</artifactId>
+            <artifactId>aas.submodel-templates</artifactId>
             <version>${aas.sdk.version}</version>
         </dependency>
     </dependencies>
