@@ -3,6 +3,7 @@ package org.eclipse.slm.common.accesscheck;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Settings of the access check.
@@ -18,13 +19,16 @@ import java.time.Duration;
  * @param jwkSetUri             where to read the keys of Keycloak, usually over its internal URL, e.g.
  *                              {@code http://keycloak:8080/auth/realms/fabos/protocol/openid-connect/certs}; without it
  *                              no {@code JwtDecoder} is configured here
+ * @param audiences             audiences of which the token must contain at least one (usually the Keycloak client
+ *                              id of this service, or {@code basyx} for an AAS server); checked if set
  */
 @ConfigurationProperties("slm.access-check")
 public record AccessCheckProperties(String resourceManagementUrl, Duration cacheTtl, Integer cacheSize,
-                                    String issuer, String jwkSetUri) {
+                                    String issuer, String jwkSetUri, List<String> audiences) {
 
     public AccessCheckProperties {
         cacheTtl = cacheTtl == null ? Duration.ofSeconds(30) : cacheTtl;
         cacheSize = cacheSize == null ? 10_000 : cacheSize;
+        audiences = audiences == null ? List.of() : audiences.stream().filter(a -> a != null && !a.isBlank()).map(String::trim).toList();
     }
 }

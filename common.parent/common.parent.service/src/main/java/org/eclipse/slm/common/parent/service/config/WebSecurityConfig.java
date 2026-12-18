@@ -4,11 +4,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.apache.commons.lang3.ArrayUtils;
 import org.eclipse.slm.common.keycloak.config.MultiTenantKeycloakRegistration;
 import org.eclipse.slm.common.keycloak.config.jwt.JwtAuthenticationConverter;
-import org.eclipse.slm.common.utils.keycloak.CustomJwtDecoder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.server.autoconfigure.ServerProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -18,6 +18,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.oauth2.server.resource.authentication.JwtIssuerAuthenticationManagerResolver;
 import org.springframework.security.web.SecurityFilterChain;
@@ -26,9 +27,7 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-import org.eclipse.slm.common.keycloak.config.jwt.IssuerProperties;
 
-import java.net.URL;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +37,7 @@ import java.util.stream.Stream;
 @EnableWebSecurity
 @EnableMethodSecurity(securedEnabled = true)
 @Configuration
+@Import(ResourceServerJwtDecoders.class)
 public class WebSecurityConfig {
 
     private final MultiTenantKeycloakRegistration multiTenantKeycloakRegistration;
@@ -125,15 +125,16 @@ public class WebSecurityConfig {
 
     @Bean
     AuthenticationManagerResolver<HttpServletRequest>
-    authenticationManagerResolver(JwtAuthenticationConverter authenticationConverter) {
-        final Map<String, AuthenticationManager> authenticationProviders =
-                multiTenantKeycloakRegistration.getIssuers().stream().map(IssuerProperties::getUri).map(URL::toString)
-                        .collect(Collectors.toMap(issuer -> issuer, issuer -> authenticationProvider(issuer, authenticationConverter)::authenticate));
-        return new JwtIssuerAuthenticationManagerResolver(authenticationProviders::get);
+    authenticationManagerResolver(JwtAuthenticationConverter authenticationConverter,
+                                  ResourceServerJwtDecoders jwtDecoders) {
+        final Map<String, AuthenticationManager> authenticationProviders = jwtDecoders.getIssuers().stream()
+                .collect(Collectors.toMap(issuer -> issuer,
+                        issuer -> authenticationProvider(jwtDecoders.forIssuer(issuer), authenticationConverter)::authenticate));
+        return new JwtIssuerAuthenticationManagerResolver(
+                issuer -> issuer == null ? null : authenticationProviders.get(ResourceServerJwtDecoders.normalize(issuer)));
     }
 
-    JwtAuthenticationProvider authenticationProvider(String issuer, JwtAuthenticationConverter authenticationConverter) {
-        var decoder = CustomJwtDecoder.fromIssuer(issuer);
+    JwtAuthenticationProvider authenticationProvider(JwtDecoder decoder, JwtAuthenticationConverter authenticationConverter) {
         var provider = new JwtAuthenticationProvider(decoder);
         provider.setJwtAuthenticationConverter(authenticationConverter);
         return provider;
