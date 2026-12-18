@@ -153,4 +153,61 @@ class ProvidedServicesParserTest {
         });
         assertThat(AidSubmodelBuilder.build("AssetInterfacesDescription-1", interfaces).getSubmodelElements()).hasSize(1);
     }
+
+    private static Map<String, Object> tcpWithDataPoints() {
+        var root = nodeExporter();
+        var itf = firstInterface(root);
+        itf.put("protocol", "tcp");
+        itf.put("port", 3000);
+        itf.remove("path");
+        itf.put("data_points", List.of(
+                Map.of("id", "press_state", "address", "STATE?", "value_type", "string"),
+                Map.of("id", "force", "address", "FORCE", "value_type", "number", "unit", "N", "writable", true)));
+        return root;
+    }
+
+    @Test
+    void parsesTcpWithDataPointsAndMapsThemToAid() throws Exception {
+        var services = ProvidedServicesParser.parse(tcpWithDataPoints());
+
+        var itf = services.services().get(0).interfaces().get(0);
+        assertThat(itf.protocol()).isEqualTo(Protocol.TCP);
+        assertThat(itf.dataPoints()).hasSize(2);
+        assertThat(itf.dataPoints().get(0).writable()).isFalse();
+        assertThat(itf.dataPoints().get(1).unit()).isEqualTo("N");
+
+        var interfaces = ProvidedServicesAid.toInterfaces(services, "10.0.0.7", "capability:1");
+        assertThat(interfaces.get(0).protocol()).isEqualTo(AidProtocol.TCP);
+        assertThat(interfaces.get(0).base()).isEqualTo("tcp://10.0.0.7:3000");
+        assertThat(interfaces.get(0).dataPoints()).hasSize(2);
+        assertThat(AidSubmodelBuilder.build("AssetInterfacesDescription-1", interfaces).getSubmodelElements()).hasSize(1);
+    }
+
+    @Test
+    void rejectsInvalidDataPoints() {
+        var noPath = tcpWithDataPoints();
+        firstInterface(noPath).put("path", "/x");
+        assertInvalid(noPath, "services[0].interfaces[0].path", "only allowed for http");
+
+        var badType = tcpWithDataPoints();
+        firstInterface(badType).put("data_points", List.of(Map.of("id", "a", "address", "x", "value_type", "float")));
+        assertInvalid(badType, "services[0].interfaces[0].data_points[0].value_type", "not one of");
+
+        var unknown = tcpWithDataPoints();
+        firstInterface(unknown).put("data_points", List.of(Map.of("id", "a", "address", "x", "foo", 1)));
+        assertInvalid(unknown, "services[0].interfaces[0].data_points[0].foo", "unknown key");
+
+        var duplicate = tcpWithDataPoints();
+        var dp = Map.of("id", "a", "address", "x");
+        firstInterface(duplicate).put("data_points", List.of(dp, dp));
+        assertInvalid(duplicate, "services[0].interfaces[0].data_points[1].id", "duplicate data point id");
+
+        var badId = tcpWithDataPoints();
+        firstInterface(badId).put("data_points", List.of(Map.of("id", "1a", "address", "x")));
+        assertInvalid(badId, "services[0].interfaces[0].data_points[0].id", "must match");
+
+        var badWritable = tcpWithDataPoints();
+        firstInterface(badWritable).put("data_points", List.of(Map.of("id", "a", "address", "x", "writable", "yes")));
+        assertInvalid(badWritable, "services[0].interfaces[0].data_points[0].writable", "expected a boolean");
+    }
 }
