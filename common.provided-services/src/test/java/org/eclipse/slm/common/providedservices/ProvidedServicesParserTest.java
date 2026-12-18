@@ -1,8 +1,8 @@
 package org.eclipse.slm.common.providedservices;
 
-import org.eclipse.slm.aas.model.aid.AidProtocol;
-import org.eclipse.slm.aas.model.aid.AidSecurityScheme;
-import org.eclipse.slm.aas.model.aid.AidSubmodelBuilder;
+import org.eclipse.slm.aas.submodeltemplates.aid.AidProtocol;
+import org.eclipse.slm.aas.submodeltemplates.aid.AidSecurityScheme;
+import org.eclipse.slm.aas.submodeltemplates.aid.AidSubmodelBuilder;
 import org.eclipse.slm.common.providedservices.ProvidedServices.Protocol;
 import org.eclipse.slm.common.providedservices.ProvidedServices.SecurityScheme;
 import org.junit.jupiter.api.Test;
