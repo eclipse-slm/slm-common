@@ -131,7 +131,7 @@
     </profiles>
 
     <properties>
-        <revision>1.1.0-SNAPSHOT</revision>
+        <revision>1.2.0-SNAPSHOT</revision>
         <!-- AAS SDK (https://github.com/eclipse-slm/aas-sdk), used by common.provided-services -->
         <aas.sdk.version>2.1.0</aas.sdk.version>
 
