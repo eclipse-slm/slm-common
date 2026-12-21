@@ -56,12 +56,29 @@ class AccessControlServiceTest {
 
     @Test
     void userNeedsPolicyForEveryMode() {
-        when(repository.countAccessGranting(any(), any(), any())).thenReturn(1L);
+        when(repository.countAccessGranting(any(), any(), any(), any())).thenReturn(1L);
         assertTrue(service.hasAccess(TYPE, id, user(), AccessMode.WRITE));
 
-        when(repository.countAccessGranting(any(), any(), any())).thenReturn(0L);
+        when(repository.countAccessGranting(any(), any(), any(), any())).thenReturn(0L);
         for (var mode : AccessMode.values()) {
             assertFalse(service.hasAccess(TYPE, id, user(), mode));
         }
+    }
+
+    @Test
+    void accessLevelsAreOrdered() {
+        assertTrue(AccessLevel.READ.allows(AccessMode.READ));
+        assertFalse(AccessLevel.READ.allows(AccessMode.EXECUTE));
+        assertTrue(AccessLevel.OPERATE.allows(AccessMode.EXECUTE));
+        assertFalse(AccessLevel.OPERATE.allows(AccessMode.WRITE));
+        assertEquals(Set.of(AccessLevel.OWNER), AccessLevel.allowing(AccessMode.WRITE));
+        assertEquals(AccessLevel.OWNER, AccessLevel.orOwner(null));
+    }
+
+    @Test
+    void personalSubjectIsMatchedLikeAGroup() {
+        var context = new UserContext(Set.of("/group"), false, "", false, "abc");
+        assertEquals(Set.of("/group", "/users/abc"), context.getSubjects());
+        assertEquals(Set.of("/group"), user().getSubjects());
     }
 }

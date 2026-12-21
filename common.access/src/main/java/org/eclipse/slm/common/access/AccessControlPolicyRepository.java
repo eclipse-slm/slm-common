@@ -19,6 +19,16 @@ public interface AccessControlPolicyRepository extends JpaRepository<AccessContr
             @Param("groups") Set<String> groups,
             @Param("objectType") String objectType);
 
+    /** As above, only policies with one of the levels; a policy without level grants {@link AccessLevel#OWNER}, which allows every mode, so it always counts. */
+    @Query("SELECT o.objectId FROM AccessControlPolicy p " +
+           "JOIN p.objects o JOIN p.subjects s " +
+           "WHERE s IN :groups AND o.objectType = :objectType " +
+           "AND (p.accessLevel IN :levels OR p.accessLevel IS NULL)")
+    Set<UUID> findAccessibleObjectIds(
+            @Param("groups") Set<String> groups,
+            @Param("objectType") String objectType,
+            @Param("levels") Set<AccessLevel> levels);
+
     @Query("SELECT p FROM AccessControlPolicy p JOIN p.objects o " +
            "WHERE o.objectType = :objectType AND o.objectId = :objectId")
     List<AccessControlPolicy> findByObject(
@@ -31,6 +41,15 @@ public interface AccessControlPolicyRepository extends JpaRepository<AccessContr
             @Param("objectType") String objectType,
             @Param("objectId") UUID objectId);
 
+    /** Subjects of the policies of the object with one of the levels (a policy without level grants OWNER). */
+    @Query("SELECT DISTINCT s FROM AccessControlPolicy p JOIN p.subjects s JOIN p.objects o " +
+           "WHERE o.objectType = :objectType AND o.objectId = :objectId " +
+           "AND (p.accessLevel IN :levels OR p.accessLevel IS NULL)")
+    Set<String> findSubjectsByObject(
+            @Param("objectType") String objectType,
+            @Param("objectId") UUID objectId,
+            @Param("levels") Set<AccessLevel> levels);
+
     @Query("SELECT COUNT(p) FROM AccessControlPolicy p " +
            "JOIN p.objects o JOIN p.subjects s " +
            "WHERE s IN :groups AND o.objectType = :objectType AND o.objectId = :objectId")
@@ -38,4 +57,15 @@ public interface AccessControlPolicyRepository extends JpaRepository<AccessContr
             @Param("groups") Set<String> groups,
             @Param("objectType") String objectType,
             @Param("objectId") UUID objectId);
+
+    /** As above, only policies with one of the levels; a policy without level grants {@link AccessLevel#OWNER}, which allows every mode, so it always counts. */
+    @Query("SELECT COUNT(p) FROM AccessControlPolicy p " +
+           "JOIN p.objects o JOIN p.subjects s " +
+           "WHERE s IN :groups AND o.objectType = :objectType AND o.objectId = :objectId " +
+           "AND (p.accessLevel IN :levels OR p.accessLevel IS NULL)")
+    long countAccessGranting(
+            @Param("groups") Set<String> groups,
+            @Param("objectType") String objectType,
+            @Param("objectId") UUID objectId,
+            @Param("levels") Set<AccessLevel> levels);
 }
