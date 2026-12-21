@@ -22,6 +22,7 @@
         <module>common.restclient</module>
         <module>common.restserver</module>
         <module>common.openapi-spec-test-support</module>
+        <module>common.startup-test-support</module>
         <module>common.provided-services</module>
         <module>common.access-check</module>
     </modules>
