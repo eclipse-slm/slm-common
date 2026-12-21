@@ -3,6 +3,8 @@ package org.eclipse.slm.common.access
 import jakarta.persistence.CollectionTable
 import jakarta.persistence.Column
 import jakarta.persistence.ElementCollection
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
 import jakarta.persistence.Entity
 import jakarta.persistence.FetchType
 import jakarta.persistence.Id
@@ -23,6 +25,11 @@ class AccessControlPolicy(id: UUID? = null) {
 
     @Column(name = "description")
     var description: String = ""
+
+    /** What the policy grants; {@code null} (policies from before levels existed) means {@link AccessLevel#OWNER}. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "access_level", length = 16)
+    var accessLevel: AccessLevel? = null
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(
