@@ -51,7 +51,7 @@ public class BasicMinioClientTests {
     }
 
     static {
-        minioDockerContainer = new GenericContainer<>(DockerImageName.parse("pgsty/silo:RELEASE.2026-11-12T00-00-00Z"))
+        minioDockerContainer = new GenericContainer<>(DockerImageName.parse("pgsty/silo:RELEASE.2026-12-16T00-00-00Z"))
                 .withEnv("MINIO_ROOT_USER", "admin")
                 .withEnv("MINIO_ROOT_PASSWORD", "password")
                 .withCommand("server /data")
