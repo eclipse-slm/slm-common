@@ -113,6 +113,29 @@ public class KeycloakAdminClient {
                 .collect(Collectors.toCollection(TreeSet::new));
     }
 
+    /**
+     * What a new access token of the user would currently carry: effective realm roles (including those inherited from
+     * composites and groups) and group memberships. For checks on behalf of a user whose token is not available.
+     *
+     * @return empty if the user does not exist (any more) or is disabled
+     * @throws RuntimeException if Keycloak cannot be asked; callers must not treat this as missing rights
+     */
+    public Optional<KeycloakUserAccess> getUserAccess(String userId) {
+        try {
+            var user = this.getKeycloakRealmResource(KeycloakAdminClient.defaultRealm).users().get(userId);
+            if (!Boolean.TRUE.equals(user.toRepresentation().isEnabled())) {
+                return Optional.empty();
+            }
+            var roles = user.roles().realmLevel().listEffective().stream()
+                    .map(RoleRepresentation::getName).collect(Collectors.toSet());
+            var groups = user.groups(0, Integer.MAX_VALUE).stream()
+                    .map(GroupRepresentation::getPath).collect(Collectors.toSet());
+            return Optional.of(new KeycloakUserAccess(userId, roles, groups));
+        } catch (NotFoundException e) {
+            return Optional.empty();
+        }
+    }
+
     /** Assigns the realm roles to the user. Fails without assigning any of them if one of the roles does not exist. */
     public void assignRealmRolesToUser(String userId, Collection<String> roleNames) {
         if (roleNames.isEmpty()) {

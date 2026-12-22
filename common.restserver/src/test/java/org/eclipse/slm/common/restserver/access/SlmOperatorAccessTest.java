@@ -18,6 +18,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -44,7 +45,7 @@ class SlmOperatorAccessTest {
     @Test
     void personsWithoutOperatorRoleMayNot() {
         assertThat(SlmOperatorAccess.decide(user("ROLE_slm-user"))).isEqualTo(SlmOperatorAccess.Decision.NOT_OPERATOR);
-        assertThat(SlmOperatorAccess.decide(null)).isEqualTo(SlmOperatorAccess.Decision.NOT_OPERATOR);
+        assertThat(SlmOperatorAccess.decide((Authentication) null)).isEqualTo(SlmOperatorAccess.Decision.NOT_OPERATOR);
     }
 
     @Test
@@ -62,6 +63,20 @@ class SlmOperatorAccessTest {
         SlmOperatorAccess.configureAgentClients(List.of(" mcp-server ", ""));
         assertThat(SlmOperatorAccess.decide(token)).isEqualTo(SlmOperatorAccess.Decision.AGENT_OR_DEVICE);
         assertThat(SlmOperatorAccess.decide(jwt("ui", "ROLE_slm-operator"))).isEqualTo(SlmOperatorAccess.Decision.ALLOWED);
+    }
+
+    @Test
+    void realmRolesAloneFollowTheSameRule() {
+        assertThat(SlmOperatorAccess.decide(Set.of("slm-user", "slm-operator")))
+                .isEqualTo(SlmOperatorAccess.Decision.ALLOWED);
+        assertThat(SlmOperatorAccess.decide(Set.of("slm-user", "slm-admin")))
+                .isEqualTo(SlmOperatorAccess.Decision.NOT_OPERATOR);
+        assertThat(SlmOperatorAccess.decide(Set.of("slm-operator", "slm-agent")))
+                .isEqualTo(SlmOperatorAccess.Decision.AGENT_OR_DEVICE);
+        assertThat(SlmOperatorAccess.decide(Set.of("slm-operator", "slm-device")))
+                .isEqualTo(SlmOperatorAccess.Decision.AGENT_OR_DEVICE);
+        // an API key is an authority of a request, not a role somebody can have
+        assertThat(SlmOperatorAccess.decide(Set.of("API_KEY"))).isEqualTo(SlmOperatorAccess.Decision.NOT_OPERATOR);
     }
 
     @Test
