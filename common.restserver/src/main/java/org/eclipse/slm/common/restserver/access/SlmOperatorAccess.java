@@ -55,15 +55,25 @@ public class SlmOperatorAccess {
         if (authentication == null) {
             return Decision.NOT_OPERATOR;
         }
-        var authorities = authorities(authentication);
-        if (authorities.contains("ROLE_" + SlmRoles.AGENT) || authorities.contains("ROLE_" + SlmRoles.DEVICE)
-                || isAgentClient(authentication)) {
+        if (isAgentClient(authentication)) {
             return Decision.AGENT_OR_DEVICE;
         }
-        if (authorities.contains(SlmRoles.API_KEY_AUTHORITY) || authorities.contains("ROLE_" + SlmRoles.OPERATOR)) {
-            return Decision.ALLOWED;
+        var authorities = authorities(authentication);
+        var byRoles = decide(authorities.stream().filter(authority -> authority.startsWith("ROLE_"))
+                .map(authority -> authority.substring("ROLE_".length())).collect(Collectors.toSet()));
+        return byRoles == Decision.NOT_OPERATOR && authorities.contains(SlmRoles.API_KEY_AUTHORITY)
+                ? Decision.ALLOWED : byRoles;
+    }
+
+    /**
+     * The same rule for a user whose token is not available, e.g. at the start of a job that waited: by the current
+     * realm roles (without prefix {@code ROLE_}). Cannot tell agent clients, which are a property of the token.
+     */
+    public static Decision decide(Set<String> realmRoles) {
+        if (realmRoles.contains(SlmRoles.AGENT) || realmRoles.contains(SlmRoles.DEVICE)) {
+            return Decision.AGENT_OR_DEVICE;
         }
-        return Decision.NOT_OPERATOR;
+        return realmRoles.contains(SlmRoles.OPERATOR) ? Decision.ALLOWED : Decision.NOT_OPERATOR;
     }
 
     /** Whether the token was issued to one of the configured agent clients ({@code azp}). */
