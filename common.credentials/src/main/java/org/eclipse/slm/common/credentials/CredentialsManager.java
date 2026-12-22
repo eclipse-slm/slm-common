@@ -47,8 +47,16 @@ public interface CredentialsManager {
      * @param credential The Credential object to create.
      * @param credentialEntityLinks The list of entity links to associate with the credential.
      * @param fullPathOwnerGroupId The full path owner group ID for the credential.
+     * @throws org.eclipse.slm.common.credentials.exceptions.CredentialOwnerMismatchException if a credential with this id
+     *         exists and belongs to another group
      */
     void createCredential(Credential credential, List<CredentialEntityLinkCreateDTO> credentialEntityLinks, String fullPathOwnerGroupId);
+
+    /** Number of credentials the group owns. */
+    long countCredentialsOfOwnerGroup(String fullPathOwnerGroupId);
+
+    /** Delete all credentials the group owns, also linked ones: only for a group that is deleted itself. */
+    void deleteCredentialsOfOwnerGroup(String fullPathOwnerGroupId);
 
     /**
      * Delete a credential by its ID.

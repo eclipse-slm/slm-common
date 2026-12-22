@@ -1,6 +1,7 @@
 package org.eclipse.slm.common.credentials.model;
 
 import org.eclipse.slm.common.credentials.persistence.CredentialEntityLink;
+import org.eclipse.slm.common.credentials.persistence.CredentialOwner;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.SubclassExhaustiveStrategy;
@@ -16,8 +17,11 @@ public interface CredentialMapper {
 
     CredentialReadDTO toReadDTO(Credential credential);
 
+    @Mapping(target = "id", source = "credential.id")
     @Mapping(target = "entityLinks", source = "entityLinks")
-    CredentialReadDTO toReadDTO(Credential credential, List<CredentialEntityLinkReadDTO> entityLinks);
+    @Mapping(target = "ownerGroup", source = "owner.ownerGroup")
+    @Mapping(target = "vaultPath", source = "owner.vaultPath")
+    CredentialReadDTO toReadDTO(Credential credential, List<CredentialEntityLinkReadDTO> entityLinks, CredentialOwner owner);
 
     CredentialEntityLinkReadDTO toReadDTO(CredentialEntityLink credentialEntityLink);
     List<CredentialEntityLinkReadDTO> toReadDTO(List<CredentialEntityLink> credentialEntityLinks);

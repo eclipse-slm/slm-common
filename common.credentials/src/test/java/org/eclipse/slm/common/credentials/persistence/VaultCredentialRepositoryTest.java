@@ -4,8 +4,6 @@ import org.eclipse.slm.common.credentials.model.Credential;
 import org.eclipse.slm.common.credentials.model.CredentialDataKeyPair;
 import org.eclipse.slm.common.credentials.model.CredentialDataUsernamePassword;
 import org.eclipse.slm.vault.client.VaultClient;
-import org.eclipse.slm.vault.model.acl.GroupType;
-import org.eclipse.slm.vault.client.exceptions.VaultPolicyNotFoundException;
 import org.eclipse.slm.vault.testing.VaultTestContainer;
 import org.junit.jupiter.api.*;
 import org.testcontainers.junit.jupiter.Container;
@@ -18,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import org.eclipse.slm.common.credentials.exceptions.CredentialNotFoundException;
+import org.eclipse.slm.common.credentials.vault.OwnerGroupVault;
 
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -26,7 +25,7 @@ public class VaultCredentialRepositoryTest {
     @Container
     private static final VaultTestContainer vaultContainer = new VaultTestContainer();
 
-    private static final String TEST_GROUP_ID = "/users/" + UUID.randomUUID();
+    private static final String VAULT_GROUP_ID = UUID.randomUUID().toString();
     private VaultClient vaultAdminClient;
     private VaultCredentialRepository vaultCredentialRepository;
 
@@ -37,10 +36,12 @@ public class VaultCredentialRepositoryTest {
         vaultAdminClient = vaultContainer.getVaultAdminClient();
         // Create KV secret engine for testing
         vaultAdminClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).createKvSecretEngine();
-        // Add user group for testing
-        vaultAdminClient.acl().createOrUpdateGroup(TEST_GROUP_ID, GroupType.EXTERNAL, List.of());
 
         vaultCredentialRepository = new VaultCredentialRepository(vaultAdminClient);
+    }
+
+    private static String pathOf(UUID credentialId) {
+        return OwnerGroupVault.credentialPath(VAULT_GROUP_ID, credentialId);
     }
 
     @Nested
@@ -51,17 +52,11 @@ public class VaultCredentialRepositoryTest {
             var credentialId = UUID.randomUUID();
             var cred = new Credential(credentialId, "", TEST_CREDENTIAL_SCOPES, new CredentialDataUsernamePassword("testuser","testpass"));
             // Act
-            vaultCredentialRepository.saveCredential(cred, VaultCredentialRepositoryTest.TEST_GROUP_ID);
+            vaultCredentialRepository.saveCredential(cred, pathOf(credentialId));
             // Assert | Secrets stored correctly
-            var secrets = vaultAdminClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPathOrThrow(credentialId.toString());
+            var secrets = vaultAdminClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPathOrThrow(pathOf(credentialId));
             assertThat(secrets.getData().get("username")).isEqualTo("testuser");
             assertThat(secrets.getData().get("password")).isEqualTo("testpass");
-            // Assert | Policy created and assigned to group
-            var vaultCredentialPolicyName = VaultCredentialRepository.getCredentialPolicyNameById(credentialId);
-            var vaultCredentialPolicy = vaultAdminClient.acl().getPolicy(vaultCredentialPolicyName);
-            assertThat(vaultCredentialPolicy).isNotNull();
-            var vaultGroup = vaultAdminClient.acl().getGroupByName(VaultCredentialRepositoryTest.TEST_GROUP_ID);
-            assertThat(vaultGroup.getPolicies()).contains(vaultCredentialPolicyName);
         }
 
         @Test
@@ -70,17 +65,11 @@ public class VaultCredentialRepositoryTest {
             var credentialId = UUID.randomUUID();
             var cred = new Credential(credentialId, "", TEST_CREDENTIAL_SCOPES, new CredentialDataKeyPair("privkey", "pubkey"));
             // Act
-            vaultCredentialRepository.saveCredential(cred, VaultCredentialRepositoryTest.TEST_GROUP_ID);
+            vaultCredentialRepository.saveCredential(cred, pathOf(credentialId));
             // Assert | Secrets stored correctly
-            var secrets = vaultAdminClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPathOrThrow(credentialId.toString());
+            var secrets = vaultAdminClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPathOrThrow(pathOf(credentialId));
             assertThat(secrets.getData().get("privateKey")).isEqualTo("privkey");
             assertThat(secrets.getData().get("publicKey")).isEqualTo("pubkey");
-            // Assert | Policy created and assigned to group
-            var vaultCredentialPolicyName = VaultCredentialRepository.getCredentialPolicyNameById(credentialId);
-            var vaultCredentialPolicy = vaultAdminClient.acl().getPolicy(vaultCredentialPolicyName);
-            assertThat(vaultCredentialPolicy).isNotNull();
-            var vaultGroup = vaultAdminClient.acl().getGroupByName(VaultCredentialRepositoryTest.TEST_GROUP_ID);
-            assertThat(vaultGroup.getPolicies()).contains(vaultCredentialPolicyName);
         }
     }
 
@@ -91,18 +80,12 @@ public class VaultCredentialRepositoryTest {
             // Arrange
             var credentialId = UUID.randomUUID();
             var cred = new Credential(credentialId, "", TEST_CREDENTIAL_SCOPES, new CredentialDataUsernamePassword("testuser", "testpass"));
-            vaultCredentialRepository.saveCredential(cred, VaultCredentialRepositoryTest.TEST_GROUP_ID);
+            vaultCredentialRepository.saveCredential(cred, pathOf(credentialId));
             // Act
-            vaultCredentialRepository.deleteCredential(cred.getId());
+            vaultCredentialRepository.deleteCredential(pathOf(credentialId));
             // Assert | Secrets deleted
-            var secretsOptional = vaultAdminClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPath(credentialId.toString());
+            var secretsOptional = vaultAdminClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPath(pathOf(credentialId));
             assertThat(secretsOptional).isEmpty();
-            // Assert | Policy deleted and removed from group
-            var vaultCredentialPolicyName = VaultCredentialRepository.getCredentialPolicyNameById(credentialId);
-            assertThatThrownBy(() -> vaultAdminClient.acl().getPolicy(vaultCredentialPolicyName))
-                    .isInstanceOf(VaultPolicyNotFoundException.class);
-            var vaultGroup = vaultAdminClient.acl().getGroupByName(VaultCredentialRepositoryTest.TEST_GROUP_ID);
-            assertThat(vaultGroup.getPolicies()).doesNotContain(vaultCredentialPolicyName);
         }
     }
 
@@ -112,9 +95,9 @@ public class VaultCredentialRepositoryTest {
         void returnsCredentialWhenPresent() {
             var credentialId = UUID.randomUUID();
             var cred = new Credential(credentialId, "", TEST_CREDENTIAL_SCOPES, new CredentialDataUsernamePassword("testuser", "testpass"));
-            vaultCredentialRepository.saveCredential(cred, VaultCredentialRepositoryTest.TEST_GROUP_ID);
+            vaultCredentialRepository.saveCredential(cred, pathOf(credentialId));
 
-            var result = vaultCredentialRepository.findCredentialOrThrow(credentialId);
+            var result = vaultCredentialRepository.findCredentialOrThrow(credentialId, pathOf(credentialId));
 
             assertThat(result.getId()).isEqualTo(credentialId);
             assertThat(result.getScopesRaw()).containsExactlyElementsOf(TEST_CREDENTIAL_SCOPES);
@@ -124,7 +107,7 @@ public class VaultCredentialRepositoryTest {
         void throwsWhenMissing() {
             var credentialId = UUID.randomUUID();
 
-            assertThatThrownBy(() -> vaultCredentialRepository.findCredentialOrThrow(credentialId))
+            assertThatThrownBy(() -> vaultCredentialRepository.findCredentialOrThrow(credentialId, pathOf(credentialId)))
                     .isInstanceOf(CredentialNotFoundException.class);
         }
     }
@@ -135,13 +118,13 @@ public class VaultCredentialRepositoryTest {
         void updatesScopesWithoutAffectingOtherMetadata() {
             var credentialId = UUID.randomUUID();
             var cred = new Credential(credentialId, "", TEST_CREDENTIAL_SCOPES, new CredentialDataUsernamePassword("testuser", "testpass"));
-            vaultCredentialRepository.saveCredential(cred, VaultCredentialRepositoryTest.TEST_GROUP_ID);
+            vaultCredentialRepository.saveCredential(cred, pathOf(credentialId));
 
             var updatedScopes = List.of("CRED_SCOPE_1", "CRED_SCOPE_2");
-            assertThatCode(() -> vaultCredentialRepository.updateCredentialScopes(credentialId, updatedScopes))
+            assertThatCode(() -> vaultCredentialRepository.updateCredentialScopes(credentialId, pathOf(credentialId), updatedScopes))
                     .doesNotThrowAnyException();
 
-            var updated = vaultCredentialRepository.findCredentialOrThrow(credentialId);
+            var updated = vaultCredentialRepository.findCredentialOrThrow(credentialId, pathOf(credentialId));
             assertThat(updated.getScopesRaw()).containsExactlyInAnyOrderElementsOf(updatedScopes);
         }
     }

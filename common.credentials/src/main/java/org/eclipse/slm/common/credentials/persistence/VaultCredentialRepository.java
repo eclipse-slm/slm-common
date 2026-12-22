@@ -6,10 +6,8 @@ import tools.jackson.databind.ObjectMapper;
 import org.eclipse.slm.common.credentials.exceptions.CredentialNotFoundException;
 import org.eclipse.slm.common.credentials.exceptions.CredentialRuntimeException;
 import org.eclipse.slm.common.credentials.model.*;
+import org.eclipse.slm.common.credentials.vault.OwnerGroupVault;
 import org.eclipse.slm.vault.client.VaultClient;
-import org.eclipse.slm.vault.client.exceptions.VaultGroupNotFoundException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.List;
@@ -21,14 +19,11 @@ import java.util.UUID;
  */
 public class VaultCredentialRepository implements CredentialRepository {
 
-    private final Logger LOG = LoggerFactory.getLogger(VaultCredentialRepository.class);
-
     private final ObjectMapper objectMapper = JsonMapper.builder().build();
 
     private final VaultClient vaultClient;
 
-    public final static String VAULT_SECRET_ENGINE_NAME = "credentials";
-    public static final String VAULT_CREDENTIAL_POLICY_PREFIX = "credential_";
+    public final static String VAULT_SECRET_ENGINE_NAME = OwnerGroupVault.CREDENTIALS_ENGINE;
 
     public static final String VAULT_METADATA_CREDENTIAL_ID_KEY = "credentialId";
     public static final String VAULT_METADATA_CREDENTIAL_NAME_KEY = "credentialName";
@@ -48,9 +43,8 @@ public class VaultCredentialRepository implements CredentialRepository {
 
     //region CredentialRepository
     @Override
-    public void saveCredential(Credential credential, String fullPathOwnerGroupId) {
+    public void saveCredential(Credential credential, String path) {
         try {
-            var kvPath = credential.getId().toString();
             var secretData = new HashMap<String, String>();
             var metadata = new HashMap<String, String>();
             metadata.put(VaultCredentialRepository.VAULT_METADATA_CREDENTIAL_ID_KEY, credential.getId().toString());
@@ -74,23 +68,16 @@ public class VaultCredentialRepository implements CredentialRepository {
                 default -> throw new IllegalArgumentException("Unknown credential type: " + credential.getData().getCredentialDataType());
             }
 
-            this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).addSecretsToKvEngine(kvPath, secretData);
-            this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).addMetadataToKvEngine(kvPath, metadata);
-
-            var credentialPolicyName = VaultCredentialRepository.getCredentialPolicyNameById(credential.getId());
-            var credentialPolicyRule = "path \"" + VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME + "/data/" + credential.getId() + "\" { capabilities = [\"read\", \"list\"] }";
-            this.vaultClient.acl().createOrUpdatePolicy(credentialPolicyName, credentialPolicyRule);
-            this.vaultClient.acl().addPolicyToGroup(fullPathOwnerGroupId, credentialPolicyName);
+            this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).addSecretsToKvEngine(path, secretData);
+            this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).addMetadataToKvEngine(path, metadata);
         } catch (Exception e) {
             throw new CredentialRuntimeException("Failed to store credential with id '" + credential.getId() + "' in Vault.", e);
         }
     }
 
     @Override
-    public Optional<Credential> findCredential(UUID credentialId) {
-
-        var kvPath = credentialId.toString();
-        var optionalKevSecrets = this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPath(kvPath);
+    public Optional<Credential> findCredential(UUID credentialId, String path) {
+        var optionalKevSecrets = this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPath(path);
         if (optionalKevSecrets.isEmpty()) {
             throw new CredentialNotFoundException(credentialId);
         }
@@ -142,23 +129,20 @@ public class VaultCredentialRepository implements CredentialRepository {
     }
 
     @Override
-    public Credential findCredentialOrThrow(UUID credentialId) {
-        return findCredential(credentialId).orElseThrow(() -> new CredentialNotFoundException(credentialId));
+    public Credential findCredentialOrThrow(UUID credentialId, String path) {
+        return findCredential(credentialId, path).orElseThrow(() -> new CredentialNotFoundException(credentialId));
     }
 
     @Override
-    public void deleteCredential(UUID credentialId) {
-        var kvPath = getCredentialKvPath(credentialId);
-        this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).deleteSecretFromKvEngine(kvPath);
-        this.vaultClient.acl().deletePolicy(getCredentialPolicyNameById(credentialId));
+    public void deleteCredential(String path) {
+        this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).deleteSecretFromKvEngine(path);
     }
 
     @Override
-    public void updateCredentialScopes(UUID credentialId, List<String> scopes) {
+    public void updateCredentialScopes(UUID credentialId, String path, List<String> scopes) {
         try {
-            var kvPath = credentialId.toString();
             var optionalKevSecrets = this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME)
-                    .getSecretsOfPath(kvPath);
+                    .getSecretsOfPath(path);
             if (optionalKevSecrets.isEmpty()) {
                 throw new CredentialNotFoundException(credentialId);
             }
@@ -166,39 +150,10 @@ public class VaultCredentialRepository implements CredentialRepository {
             existingMetadata.put(VaultCredentialRepository.VAULT_METADATA_CREDENTIAL_SCOPES_KEY,
                     this.objectMapper.writeValueAsString(scopes));
             this.vaultClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME)
-                    .addMetadataToKvEngine(kvPath, existingMetadata);
+                    .addMetadataToKvEngine(path, existingMetadata);
         } catch (Exception e) {
             throw new CredentialRuntimeException("Failed to update credential scopes for id '" + credentialId + "'.", e);
         }
     }
-
-    @Override
-    public boolean hasGroupReadAccessToCredential(UUID credentialId, String groupId) {
-        try {
-            var vaultGroup = this.vaultClient.acl().getGroupByName(groupId);
-            if (vaultGroup == null || vaultGroup.getPolicies() == null) {
-                return false;
-            }
-
-            for (var policyName : vaultGroup.getPolicies()) {
-                if (policyName.equals(VaultCredentialRepository.getCredentialPolicyNameById(credentialId))) {
-                    return true;
-                }
-            }
-        } catch (VaultGroupNotFoundException e) {
-            LOG.debug("Group with id '{}' not found in Vault. Assuming no access to credential '{}'.", groupId, credentialId);
-            return  false;
-        }
-        
-        return false;
-    }
     //endregion CredentialRepository
-
-    public static String getCredentialPolicyNameById(UUID credentialId) {
-        return VAULT_CREDENTIAL_POLICY_PREFIX + credentialId;
-    }
-
-    private String getCredentialKvPath(UUID credentialId) {
-        return credentialId.toString();
-    }
 }

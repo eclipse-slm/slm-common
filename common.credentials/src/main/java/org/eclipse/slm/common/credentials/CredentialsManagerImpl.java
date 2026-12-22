@@ -1,11 +1,15 @@
 package org.eclipse.slm.common.credentials;
 
 import org.eclipse.slm.common.credentials.exceptions.CredentialNotFoundException;
+import org.eclipse.slm.common.credentials.exceptions.CredentialOwnerMismatchException;
 import org.eclipse.slm.common.credentials.exceptions.CredentialPermissionDeniedException;
 import org.eclipse.slm.common.credentials.model.*;
 import org.eclipse.slm.common.credentials.persistence.CredentialEntityLink;
 import org.eclipse.slm.common.credentials.persistence.CredentialLinkJpaRepository;
+import org.eclipse.slm.common.credentials.persistence.CredentialOwner;
+import org.eclipse.slm.common.credentials.persistence.CredentialOwnerJpaRepository;
 import org.eclipse.slm.common.credentials.persistence.VaultCredentialRepository;
+import org.eclipse.slm.common.credentials.vault.OwnerGroupVault;
 import org.eclipse.slm.vault.client.VaultClientFactory;
 import org.eclipse.slm.vault.client.auth.VaultJwtAuthentication;
 import org.eclipse.slm.vault.client.exceptions.VaultPermissionDeniedException;
@@ -29,26 +33,24 @@ public class CredentialsManagerImpl implements CredentialsManager {
 
     private final CredentialLinkJpaRepository credentialLinkJpaRepository;
 
+    private final CredentialOwnerJpaRepository credentialOwnerJpaRepository;
+
     public CredentialsManagerImpl(VaultClientFactory vaultClientFactory,
-                                  CredentialLinkJpaRepository credentialLinkJpaRepository) {
+                                  CredentialLinkJpaRepository credentialLinkJpaRepository,
+                                  CredentialOwnerJpaRepository credentialOwnerJpaRepository) {
         this.vaultClientFactory = vaultClientFactory;
         this.credentialLinkJpaRepository = credentialLinkJpaRepository;
+        this.credentialOwnerJpaRepository = credentialOwnerJpaRepository;
     }
 
     @Override
     public List<CredentialReadDTO> getAllCredentialsForUser(List<String> userGroups, String jwtAccessToken) {
         var userCredentials = new ArrayList<CredentialReadDTO>();
-        for (var userGroup : userGroups) {
-            var entityCredentialLinks = this.credentialLinkJpaRepository.findByEntityIdAndEntityType(userGroup, USER_GROUP_ENTITY_TYPE);
-
-            for (var link : entityCredentialLinks) {
-                var credentialId = link.getCredentialId();
-                try {
-                    var credentialReadDTO = this.getCredentialByIdForUser(credentialId, jwtAccessToken);
-                    userCredentials.add(credentialReadDTO);
-                } catch (CredentialNotFoundException | CredentialPermissionDeniedException e) {
-                    // Skip credentials that cannot be accessed
-                }
+        for (var owner : this.credentialOwnerJpaRepository.findByOwnerGroupIn(userGroups)) {
+            try {
+                userCredentials.add(this.getCredentialByIdForUser(owner.getCredentialId(), jwtAccessToken));
+            } catch (CredentialNotFoundException | CredentialPermissionDeniedException e) {
+                // Skip credentials that cannot be accessed
             }
         }
         return userCredentials;
@@ -57,14 +59,17 @@ public class CredentialsManagerImpl implements CredentialsManager {
     @Override
     public CredentialReadDTO getCredentialByIdForUser(UUID credentialId, String jwtAccessToken)
             throws CredentialNotFoundException, CredentialPermissionDeniedException {
+        // same answer as without access, so that it does not tell which ids exist
+        var owner = this.credentialOwnerJpaRepository.findById(credentialId).orElseThrow(() ->
+                new CredentialPermissionDeniedException("Access denied for credential with id '" + credentialId + "' or credential was not found"));
         try {
             var vaultAuthentication = new VaultJwtAuthentication(vaultClientFactory.getVaultUrl(), jwtAccessToken);
             var vaultCredentialRepository = new VaultCredentialRepository(vaultClientFactory.createClient(vaultAuthentication));
-            var credential = vaultCredentialRepository.findCredential(credentialId).orElseThrow(() -> new CredentialNotFoundException(credentialId));
+            var credential = vaultCredentialRepository.findCredential(credentialId, owner.getVaultPath()).orElseThrow(() -> new CredentialNotFoundException(credentialId));
 
             var entityLinks = this.credentialLinkJpaRepository.findByCredentialId(credentialId);
             var entityLinksDTO = CredentialMapper.INSTANCE.toReadDTO(entityLinks);
-            var credentialReadDTO = CredentialMapper.INSTANCE.toReadDTO(credential, entityLinksDTO);
+            var credentialReadDTO = CredentialMapper.INSTANCE.toReadDTO(credential, entityLinksDTO, owner);
 
             return credentialReadDTO;
         } catch (VaultPermissionDeniedException e) {
@@ -74,13 +79,13 @@ public class CredentialsManagerImpl implements CredentialsManager {
 
     @Override
     public CredentialData getCredentialDataById(UUID credentialId, String impersonatedGroupId) throws CredentialNotFoundException, CredentialPermissionDeniedException {
+        var owner = this.getOwnerOrThrow(credentialId);
+        if (!owner.getOwnerGroup().equals(impersonatedGroupId)) {
+            throw new CredentialPermissionDeniedException("Access denied for credential with id '" + credentialId + "' or credential was not found");
+        }
         try {
             var vaultCredentialRepository = new VaultCredentialRepository(vaultClientFactory.createAdminClient());
-            var credential = vaultCredentialRepository.findCredential(credentialId).orElseThrow(() -> new CredentialNotFoundException(credentialId));
-
-            if (!vaultCredentialRepository.hasGroupReadAccessToCredential(credentialId, impersonatedGroupId)) {
-                throw new CredentialPermissionDeniedException("Access denied for credential with id '" + credentialId + "' or credential was not found");
-            }
+            var credential = vaultCredentialRepository.findCredential(credentialId, owner.getVaultPath()).orElseThrow(() -> new CredentialNotFoundException(credentialId));
 
             return credential.getData();
         } catch (VaultPermissionDeniedException e) {
@@ -107,9 +112,7 @@ public class CredentialsManagerImpl implements CredentialsManager {
 
     @Override
     public void createCredential(Credential credential, List<CredentialEntityLinkCreateDTO> linkedEntities, String fullPathOwnerGroupId) {
-        // Store credential in Vault
-        var vaultCredentialRepository = new VaultCredentialRepository(vaultClientFactory.createAdminClient());
-        vaultCredentialRepository.saveCredential(credential, fullPathOwnerGroupId);
+        this.storeCredentialOfOwner(credential, fullPathOwnerGroupId);
         // Add implicit link to user entity if not already present
         var optionalUserEntityLink = linkedEntities.stream().filter(linkedEntity -> linkedEntity.getEntityType().equals(USER_GROUP_ENTITY_TYPE)).findFirst();
         linkedEntities = new ArrayList<>(linkedEntities); // Make sure list is mutable
@@ -119,11 +122,57 @@ public class CredentialsManagerImpl implements CredentialsManager {
         }
         // Store entity links
         for (var linkedEntity : linkedEntities) {
-            var credentialEntityLink = new CredentialEntityLink(null, credential.getId(), linkedEntity.getEntityType(), linkedEntity.getEntityId().toString());
-            this.credentialLinkJpaRepository.save(credentialEntityLink);
+            this.linkCredentialToEntity(credential.getId(), linkedEntity);
         }
         LOG.info("Created credential with id '{}' for user group '{}' and linked it to entities: {}",
                 credential.getId(), fullPathOwnerGroupId, linkedEntities);
+    }
+
+    /**
+     * Stores the secret below the owner group and records the owner. An existing credential keeps its owner and path.
+     *
+     * @throws CredentialOwnerMismatchException if the credential exists and belongs to another group
+     */
+    private void storeCredentialOfOwner(Credential credential, String fullPathOwnerGroupId) {
+        var vaultAdminClient = this.vaultClientFactory.createAdminClient();
+        var vaultCredentialRepository = new VaultCredentialRepository(vaultAdminClient);
+
+        var existingOwner = this.credentialOwnerJpaRepository.findById(credential.getId());
+        if (existingOwner.isPresent()) {
+            if (!existingOwner.get().getOwnerGroup().equals(fullPathOwnerGroupId)) {
+                throw new CredentialOwnerMismatchException(credential.getId());
+            }
+            vaultCredentialRepository.saveCredential(credential, existingOwner.get().getVaultPath());
+            return;
+        }
+
+        // Record the owner first: without it nobody would find a stored secret again
+        var path = OwnerGroupVault.credentialPath(
+                OwnerGroupVault.groupId(vaultAdminClient, fullPathOwnerGroupId), credential.getId());
+        this.credentialOwnerJpaRepository.saveAndFlush(new CredentialOwner(credential.getId(), fullPathOwnerGroupId, path));
+        try {
+            vaultCredentialRepository.saveCredential(credential, path);
+        } catch (RuntimeException e) {
+            this.credentialOwnerJpaRepository.deleteById(credential.getId());
+            throw e;
+        }
+    }
+
+    private CredentialOwner getOwnerOrThrow(UUID credentialId) {
+        return this.credentialOwnerJpaRepository.findById(credentialId)
+                .orElseThrow(() -> new CredentialNotFoundException(credentialId));
+    }
+
+    @Override
+    public long countCredentialsOfOwnerGroup(String fullPathOwnerGroupId) {
+        return this.credentialOwnerJpaRepository.countByOwnerGroup(fullPathOwnerGroupId);
+    }
+
+    @Override
+    public void deleteCredentialsOfOwnerGroup(String fullPathOwnerGroupId) {
+        for (var owner : this.credentialOwnerJpaRepository.findByOwnerGroupIn(List.of(fullPathOwnerGroupId))) {
+            this.deleteCredential(owner.getCredentialId());
+        }
     }
 
     @Override
@@ -133,7 +182,10 @@ public class CredentialsManagerImpl implements CredentialsManager {
         this.credentialLinkJpaRepository.deleteAll(credentialEntityLinks);
         // Delete credential from Vault
         var vaultCredentialRepository = new VaultCredentialRepository(vaultClientFactory.createAdminClient());
-        vaultCredentialRepository.deleteCredential(credentialId);
+        this.credentialOwnerJpaRepository.findById(credentialId).ifPresent(owner -> {
+            vaultCredentialRepository.deleteCredential(owner.getVaultPath());
+            this.credentialOwnerJpaRepository.delete(owner);
+        });
         LOG.info("Deleted credential with id '{}'", credentialId);
     }
 
@@ -194,8 +246,9 @@ public class CredentialsManagerImpl implements CredentialsManager {
     @Override
     public void deleteCredentialEntityLink(UUID credentialId, String entityType, String entityId, boolean deleteIfOrphaned) {
         // Get credential to check if it exists and to have a copy before deletion
+        var owner = this.getOwnerOrThrow(credentialId);
         var vaultCredentialRepository = new VaultCredentialRepository(vaultClientFactory.createAdminClient());
-        var credential = vaultCredentialRepository.findCredential(credentialId)
+        var credential = vaultCredentialRepository.findCredential(credentialId, owner.getVaultPath())
                 .orElseThrow(() -> new CredentialNotFoundException(credentialId));
         // Delete the link between the credential and the entity
         var links = this.credentialLinkJpaRepository.findByEntityIdAndEntityTypeAndCredentialId(entityId, entityType, credentialId);
@@ -228,13 +281,15 @@ public class CredentialsManagerImpl implements CredentialsManager {
         if (scopes == null || scopes.isEmpty()) {
             return;
         }
+        var owner = this.getOwnerOrThrow(credentialId);
         var vaultCredentialRepository = new VaultCredentialRepository(vaultClientFactory.createAdminClient());
-        var credential = vaultCredentialRepository.findCredential(credentialId)
+        var credential = vaultCredentialRepository.findCredential(credentialId, owner.getVaultPath())
                 .orElseThrow(() -> new CredentialNotFoundException(credentialId));
         var updatedScopes = new LinkedHashSet<>(credential.getScopesRaw());
         updatedScopes.addAll(scopes);
         vaultCredentialRepository.updateCredentialScopes(
                 credentialId,
+                owner.getVaultPath(),
                 new ArrayList<>(updatedScopes));
         LOG.info("Added scopes {} to credential '{}'", scopes, credentialId);
     }
@@ -244,12 +299,13 @@ public class CredentialsManagerImpl implements CredentialsManager {
         if (scopes == null || scopes.isEmpty()) {
             return;
         }
+        var owner = this.getOwnerOrThrow(credentialId);
         var vaultCredentialRepository = new VaultCredentialRepository(vaultClientFactory.createAdminClient());
-        var credential = vaultCredentialRepository.findCredential(credentialId)
+        var credential = vaultCredentialRepository.findCredential(credentialId, owner.getVaultPath())
                 .orElseThrow(() -> new CredentialNotFoundException(credentialId));
         var updatedScopes = new LinkedHashSet<>(credential.getScopesRaw());
         updatedScopes.removeAll(scopes);
-        vaultCredentialRepository.updateCredentialScopes(credentialId, new ArrayList<>(updatedScopes));
+        vaultCredentialRepository.updateCredentialScopes(credentialId, owner.getVaultPath(), new ArrayList<>(updatedScopes));
         LOG.info("Removed scopes {} from credential '{}'", scopes, credentialId);
     }
 }
