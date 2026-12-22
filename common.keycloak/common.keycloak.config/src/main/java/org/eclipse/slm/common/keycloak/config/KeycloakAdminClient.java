@@ -33,6 +33,8 @@ public class KeycloakAdminClient {
 
     private static final String defaultRealm = "fabos";
 
+    private static final int PAGE_SIZE = 100;
+
     @Autowired
     public KeycloakAdminClient(MultiTenantKeycloakRegistration multiTenantKeycloakRegistration) {
         this.multiTenantKeycloakRegistration = multiTenantKeycloakRegistration;
@@ -41,7 +43,14 @@ public class KeycloakAdminClient {
     public List<UserRepresentation> getUsersOfRealm(String realm) {
         var realmResource = this.getKeycloakRealmResource(realm);
 
-        return realmResource.users().list();
+        // In pages: without paging parameters Keycloak returns at most 100 users
+        var users = new ArrayList<UserRepresentation>();
+        List<UserRepresentation> page;
+        do {
+            page = realmResource.users().list(users.size(), PAGE_SIZE);
+            users.addAll(page);
+        } while (page.size() == PAGE_SIZE);
+        return users;
     }
 
     public UserRepresentation createUser(String realm, UserRepresentation userRepresentation) throws KeycloakUserRuntimeException {
@@ -93,6 +102,46 @@ public class KeycloakAdminClient {
         var userResource = realmResource.users().get(userId);
         var realmRole = realmResource.roles().get(roleName).toRepresentation();
         userResource.roles().realmLevel().add(Arrays.asList(realmRole));
+    }
+
+    /** Names of the realm roles assigned directly to the user, without roles inherited from composites or groups. */
+    public Set<String> getRealmRolesOfUser(String userId) {
+        var realmResource = this.getKeycloakRealmResource(KeycloakAdminClient.defaultRealm);
+        return realmResource.users().get(userId).roles().realmLevel().listAll()
+                .stream()
+                .map(RoleRepresentation::getName)
+                .collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    /** Assigns the realm roles to the user. Fails without assigning any of them if one of the roles does not exist. */
+    public void assignRealmRolesToUser(String userId, Collection<String> roleNames) {
+        if (roleNames.isEmpty()) {
+            return;
+        }
+        var realmResource = this.getKeycloakRealmResource(KeycloakAdminClient.defaultRealm);
+        var roles = roleNames.stream().map(name -> realmResource.roles().get(name).toRepresentation()).toList();
+        realmResource.users().get(userId).roles().realmLevel().add(roles);
+    }
+
+    /**
+     * Removes directly assigned realm roles from the user; roles the user does not have are ignored. Access tokens that
+     * were already issued keep the roles until they expire, see {@link #logoutUser(String)}.
+     */
+    public void removeRealmRolesFromUser(String userId, Collection<String> roleNames) {
+        var realmResource = this.getKeycloakRealmResource(KeycloakAdminClient.defaultRealm);
+        var assignedRoles = realmResource.users().get(userId).roles().realmLevel();
+        var toRemove = assignedRoles.listAll().stream().filter(role -> roleNames.contains(role.getName())).toList();
+        if (!toRemove.isEmpty()) {
+            assignedRoles.remove(toRemove);
+        }
+    }
+
+    /**
+     * Ends all sessions of the user, so that no new access tokens can be obtained without a new login. Access tokens
+     * that were already issued stay valid until they expire.
+     */
+    public void logoutUser(String userId) {
+        this.getKeycloakRealmResource(KeycloakAdminClient.defaultRealm).users().get(userId).logout();
     }
 
     public void deleteRealmRoles(List<String> realmRoleNames) {
@@ -262,10 +311,14 @@ public class KeycloakAdminClient {
         var roleRepresentation = realmResource.roles().get(roleName).toRepresentation();
 
         if (roleRepresentation != null) {
-            var users = realmResource.roles().get(roleName).getRoleUserMembers();
-            users.forEach(user -> userIds.add(user.getId()));
+            // In pages: without paging parameters Keycloak returns at most 100 members
+            Collection<UserRepresentation> page;
+            do {
+                page = realmResource.roles().get(roleName).getRoleUserMembers(userIds.size(), PAGE_SIZE);
+                page.forEach(user -> userIds.add(user.getId()));
+            } while (page.size() == PAGE_SIZE);
 
-            LOG.debug("Users with role '" + roleName + "': " + users);
+            LOG.debug("Users with role '" + roleName + "': " + userIds);
         } else {
             LOG.warn("Role '" + roleName + "' not found in realm '" + defaultRealm + "'");
         }
