@@ -22,5 +22,13 @@ open class CredentialReadDTO(
     val data: CredentialDataReadDTO,
 
     @param:JsonProperty(value = "entityLinks")
-    var entityLinks: List<CredentialEntityLinkReadDTO>? = null
+    var entityLinks: List<CredentialEntityLinkReadDTO>? = null,
+
+    /** Full path of the owner group. */
+    @param:JsonProperty(value = "ownerGroup")
+    var ownerGroup: String? = null,
+
+    /** Path of the secret in the Vault engine `credentials`; only the owner group can read it. */
+    @param:JsonProperty(value = "vaultPath")
+    var vaultPath: String? = null
 )

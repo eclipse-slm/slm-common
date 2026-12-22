@@ -2,53 +2,27 @@ package org.eclipse.slm.common.credentials.persistence;
 
 import org.eclipse.slm.common.credentials.model.Credential;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Repository interface for managing Credential entities.
+ * Storage of the secrets of credentials. The path of a credential is chosen when it is created
+ * ({@link org.eclipse.slm.common.credentials.vault.OwnerGroupVault#credentialPath}) and kept in {@link CredentialOwner}.
  */
 public interface CredentialRepository {
 
-    /**
-     * Save a Credential entity and give the defined owner group access.
-     * @param credential            The Credential entity to save
-     * @param fullPathOwnerGroupId  The full path owner group ID to grant access
-     */
-    void saveCredential(Credential credential, String fullPathOwnerGroupId);
+    /** Stores the credential at the path, an existing one is overwritten. */
+    void saveCredential(Credential credential, String path);
 
     /**
-     * Find a Credential by its UUID.
-     * @param id The UUID of the Credential
-     * @return An Optional containing the Credential if found, otherwise empty
+     * @throws org.eclipse.slm.common.credentials.exceptions.CredentialNotFoundException if there is no secret at the path
      */
-    Optional<Credential> findCredential(UUID id);
+    Optional<Credential> findCredential(UUID id, String path);
 
-    /**
-     * Find a Credential by its UUID or throw an exception if not found.
-     * @param id The UUID of the Credential
-     * @return The Credential entity
-     */
-    Credential findCredentialOrThrow(UUID id);
+    Credential findCredentialOrThrow(UUID id, String path);
 
-    /**
-     * Delete a Credential by its UUID.
-     * @param id The UUID of the Credential to delete
-     */
-    void deleteCredential(UUID id);
+    void deleteCredential(String path);
 
-    /**
-     * Update the scopes of a Credential.
-     * @param credentialId The UUID of the Credential
-     * @param scopes The list of scopes to set
-     */
-    void updateCredentialScopes(UUID credentialId, java.util.List<String> scopes);
-
-    /**
-     * Check if a user has read access to a Credential.
-     * @param credentialId The UUID of the Credential
-     * @param userId The ID of the user to check access for
-     * @return true if the user has read access to the Credential, false otherwise
-     */
-    boolean hasGroupReadAccessToCredential(UUID credentialId, String userId);
+    void updateCredentialScopes(UUID credentialId, String path, List<String> scopes);
 }

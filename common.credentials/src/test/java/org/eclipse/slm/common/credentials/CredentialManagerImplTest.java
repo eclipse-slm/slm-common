@@ -2,7 +2,12 @@ package org.eclipse.slm.common.credentials;
 
 import org.eclipse.slm.common.credentials.exceptions.CredentialNotFoundException;
 import org.eclipse.slm.common.credentials.exceptions.CredentialPermissionDeniedException;
+import org.eclipse.slm.common.credentials.exceptions.CredentialOwnerMismatchException;
 import org.eclipse.slm.common.credentials.model.*;
+import org.eclipse.slm.common.credentials.persistence.CredentialOwner;
+import org.eclipse.slm.common.credentials.persistence.CredentialOwnerJpaRepository;
+import org.eclipse.slm.common.credentials.vault.OwnerGroupVault;
+import org.eclipse.slm.vault.client.exceptions.VaultGroupNotFoundException;
 import org.eclipse.slm.common.credentials.persistence.CredentialEntityLink;
 import org.eclipse.slm.common.credentials.persistence.CredentialLinkJpaRepository;
 import org.eclipse.slm.common.credentials.persistence.VaultCredentialRepository;
@@ -21,9 +26,15 @@ import org.mockito.Mockito;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -45,6 +56,7 @@ class CredentialManagerImplTest {
     private VaultCredentialRepository vaultCredentialRepository;
 
     private CredentialLinkJpaRepository credentialLinkJpaRepository;
+    private CredentialOwnerJpaRepository credentialOwnerJpaRepository;
     private VaultClientFactory vaultClientFactory;
     private CredentialsManagerImpl credentialManager;
 
@@ -64,6 +76,12 @@ class CredentialManagerImplTest {
         vaultTestContainerInitializer.initKeycloakJwtAuth(keycloakContainer.getTestRealmIssuerUri(), "testclient");
         vaultTestContainerInitializer.initUserGroup(KeycloakTestContainer.TEST_USER1_GROUP_ID);
         vaultTestContainerInitializer.initUserGroup(KeycloakTestContainer.TEST_USER2_GROUP_ID);
+        // One policy per group, assigned once
+        for (var group : List.of(KeycloakTestContainer.TEST_USER1_GROUP_ID, KeycloakTestContainer.TEST_USER2_GROUP_ID)) {
+            var vaultGroupId = OwnerGroupVault.groupId(vaultAdminClient, group);
+            vaultAdminClient.acl().createOrUpdatePolicy(OwnerGroupVault.policyName(vaultGroupId), OwnerGroupVault.policyRules(vaultGroupId));
+            vaultAdminClient.acl().addPolicyToGroup(group, OwnerGroupVault.policyName(vaultGroupId));
+        }
 
         var accessTokenUser1 = keycloakContainer.getTestRealmAccessTokenForUser1();
         vaultClientUser1 = vaultContainer.getVaultUserClient(accessTokenUser1);
@@ -74,12 +92,13 @@ class CredentialManagerImplTest {
     @BeforeEach
     void setup() {
         credentialLinkJpaRepository = mock(CredentialLinkJpaRepository.class);
+        credentialOwnerJpaRepository = inMemoryOwners();
         vaultClientFactory = mock(VaultClientFactory.class);
         when(vaultClientFactory.createAdminClient()).thenReturn(vaultAdminClient);
         when(vaultClientFactory.createClient(any())).thenReturn(vaultClientUser1);
         when(vaultClientFactory.getVaultUrl()).thenReturn(vaultContainer.getVaultUrl());
 
-        credentialManager = new CredentialsManagerImpl(vaultClientFactory, credentialLinkJpaRepository);
+        credentialManager = new CredentialsManagerImpl(vaultClientFactory, credentialLinkJpaRepository, credentialOwnerJpaRepository);
         entityId = UUID.randomUUID();
     }
 
@@ -93,12 +112,128 @@ class CredentialManagerImplTest {
         return new Credential(null, "", List.of(TEST_CREDENTIAL_SCOPE2), credentialData);
     }
 
+    private void store(Credential credential) {
+        credentialManager.createCredential(credential, List.of(), KeycloakTestContainer.TEST_USER1_GROUP_ID);
+        clearInvocations(credentialLinkJpaRepository);
+    }
+
+    private String pathOf(Credential credential) {
+        return OwnerGroupVault.credentialPath(
+                OwnerGroupVault.groupId(vaultAdminClient, KeycloakTestContainer.TEST_USER1_GROUP_ID), credential.getId());
+    }
+
+    private static CredentialOwnerJpaRepository inMemoryOwners() {
+        var owners = new ConcurrentHashMap<UUID, CredentialOwner>();
+        var repository = mock(CredentialOwnerJpaRepository.class);
+        when(repository.findById(any())).thenAnswer(i -> Optional.ofNullable(owners.get(i.<UUID>getArgument(0))));
+        when(repository.saveAndFlush(any())).thenAnswer(i -> {
+            CredentialOwner owner = i.getArgument(0);
+            owners.put(owner.getCredentialId(), owner);
+            return owner;
+        });
+        when(repository.findByOwnerGroupIn(any())).thenAnswer(i -> owners.values().stream()
+                .filter(o -> i.<Collection<String>>getArgument(0).contains(o.getOwnerGroup())).toList());
+        doAnswer(i -> owners.remove(i.<CredentialOwner>getArgument(0).getCredentialId())).when(repository).delete(any());
+        doAnswer(i -> owners.remove(i.<UUID>getArgument(0))).when(repository).deleteById(any());
+        return repository;
+    }
+
+    @Nested
+    class OwnerGroups {
+        private final String user1 = KeycloakTestContainer.TEST_USER1_GROUP_ID;
+        private final String user2 = KeycloakTestContainer.TEST_USER2_GROUP_ID;
+
+        @Test
+        void credentialsCreatedConcurrentlyAreAllAccessible() throws Exception {
+            var policiesBefore = vaultAdminClient.acl().getGroupByName(user1).getPolicies();
+            var credentials = IntStream.range(0, 20).mapToObj(i -> newUserPassCredential()).toList();
+            try (var pool = Executors.newFixedThreadPool(20)) {
+                var results = pool.invokeAll(credentials.stream().<Callable<Void>>map(c -> () -> {
+                    credentialManager.createCredential(c, List.of(), user1);
+                    return null;
+                }).toList());
+                for (var result : results) {
+                    result.get();
+                }
+            }
+
+            assertThat(credentialManager.getAllCredentialsForUser(List.of(user1), keycloakContainer.getTestRealmAccessTokenForUser1()))
+                    .extracting(CredentialReadDTO::getId)
+                    .containsExactlyInAnyOrderElementsOf(credentials.stream().map(Credential::getId).toList());
+            assertThat(vaultAdminClient.acl().getGroupByName(user1).getPolicies()).isEqualTo(policiesBefore);
+        }
+
+        @Test
+        void readDtoHasOwnerAndPath() {
+            var credential = newUserPassCredential();
+            store(credential);
+
+            var result = credentialManager.getCredentialByIdForUser(credential.getId(), keycloakContainer.getTestRealmAccessTokenForUser1());
+
+            assertThat(result.getOwnerGroup()).isEqualTo(user1);
+            assertThat(result.getVaultPath()).isEqualTo(pathOf(credential));
+        }
+
+        @Test
+        void otherGroupHasNoAccess() {
+            var credential = newUserPassCredential();
+            store(credential);
+
+            assertThat(credentialManager.getCredentialDataById(credential.getId(), user1)).isNotNull();
+            assertThatThrownBy(() -> credentialManager.getCredentialDataById(credential.getId(), user2))
+                    .isInstanceOf(CredentialPermissionDeniedException.class);
+            when(vaultClientFactory.createClient(any())).thenReturn(vaultClientUser2);
+            assertThatThrownBy(() -> credentialManager.getCredentialByIdForUser(credential.getId(), "token of user 2"))
+                    .isInstanceOf(CredentialPermissionDeniedException.class);
+        }
+
+        @Test
+        void existingCredentialKeepsItsOwner() {
+            var credential = newUserPassCredential();
+            store(credential);
+            var changed = new Credential(credential.getId(), "", List.of(), new CredentialDataUsernamePassword("mallory", "x"));
+
+            assertThatThrownBy(() -> credentialManager.createCredential(changed, List.of(), user2))
+                    .isInstanceOf(CredentialOwnerMismatchException.class);
+            var data = (CredentialDataUsernamePassword) credentialManager.getCredentialDataById(credential.getId(), user1);
+            assertThat(data.getUsername()).isEqualTo("alice");
+
+            credentialManager.createCredential(changed, List.of(), user1);
+            data = (CredentialDataUsernamePassword) credentialManager.getCredentialDataById(credential.getId(), user1);
+            assertThat(data.getUsername()).isEqualTo("mallory");
+        }
+
+        @Test
+        void deletesOnlyTheCredentialsOfTheGroup() {
+            var credential = newUserPassCredential();
+            var other = newUserPassCredential();
+            store(credential);
+            credentialManager.createCredential(other, List.of(), user2);
+
+            credentialManager.deleteCredentialsOfOwnerGroup(user1);
+
+            assertThatThrownBy(() -> credentialManager.getCredentialDataById(credential.getId(), user1))
+                    .isInstanceOf(CredentialNotFoundException.class);
+            assertThat(vaultAdminClient.kv(VaultCredentialRepository.VAULT_SECRET_ENGINE_NAME).getSecretsOfPath(pathOf(credential))).isEmpty();
+            assertThat(credentialManager.getCredentialDataById(other.getId(), user2)).isNotNull();
+        }
+
+        @Test
+        void groupWithoutVaultGroupCannotOwnCredentials() {
+            var credential = newUserPassCredential();
+
+            assertThatThrownBy(() -> credentialManager.createCredential(credential, List.of(), "/userGroups/unknown"))
+                    .isInstanceOf(VaultGroupNotFoundException.class);
+            assertThat(credentialOwnerJpaRepository.findById(credential.getId())).isEmpty();
+        }
+    }
+
     @Nested
     class GetCredentialByIdForCurrentUser {
         @Test
         void returnsDtoForAccessibleCredential() {
             var credential = newUserPassCredential();
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
 
             var result = credentialManager.getCredentialByIdForUser(credential.getId(), keycloakContainer.getTestRealmAccessTokenForUser1());
 
@@ -135,7 +270,7 @@ class CredentialManagerImplTest {
             // Act
             credentialManager.createCredential(credential, List.of(new CredentialEntityLinkCreateDTO(TEST_ENTITY_TYPE, entityId.toString())), KeycloakTestContainer.TEST_USER1_GROUP_ID);
             // Assert
-            var stored = vaultCredentialRepository.findCredential(credential.getId()).orElseThrow();
+            var stored = vaultCredentialRepository.findCredential(credential.getId(), pathOf(credential)).orElseThrow();
             assertThat(stored.getId()).isEqualTo(credential.getId());
             // Expect two save calls (one for the credential link itself and possibly one for an audit/other link)
             verify(credentialLinkJpaRepository, times(2)).save(captor.capture());
@@ -155,14 +290,14 @@ class CredentialManagerImplTest {
         @Test
         void deletesCredentialAndLinks() {
             var credential = newKeyPairCredential();
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
             var link = new CredentialEntityLink(1L, credential.getId(), TEST_ENTITY_TYPE, entityId.toString());
             when(credentialLinkJpaRepository.findByCredentialId(credential.getId())).thenReturn(List.of(link));
 
             credentialManager.deleteCredential(credential.getId());
 
             verify(credentialLinkJpaRepository).deleteAll(List.of(link));
-            assertThatThrownBy(() -> vaultCredentialRepository.findCredential(credential.getId()))
+            assertThatThrownBy(() -> vaultCredentialRepository.findCredential(credential.getId(), pathOf(credential)))
                     .isInstanceOf(CredentialNotFoundException.class);
         }
     }
@@ -172,21 +307,21 @@ class CredentialManagerImplTest {
         @Test
         void deletesWhenUserHasAccess() {
             var credential = newUserPassCredential();
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
             var link = new CredentialEntityLink(2L, credential.getId(), TEST_ENTITY_TYPE, entityId.toString());
             when(credentialLinkJpaRepository.findByCredentialId(credential.getId())).thenReturn(List.of(link));
 
             credentialManager.deleteCredentialForUser(credential.getId(), keycloakContainer.getTestRealmAccessTokenForUser1());
 
             verify(credentialLinkJpaRepository).deleteAll(List.of(link));
-            assertThatThrownBy(() -> vaultCredentialRepository.findCredential(credential.getId()))
+            assertThatThrownBy(() -> vaultCredentialRepository.findCredential(credential.getId(), pathOf(credential)))
                     .isInstanceOf(CredentialNotFoundException.class);
         }
 
         @Test
         void rejectsWhenUserHasNoAccess() {
             var credential = newUserPassCredential();
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
 
             when(vaultClientFactory.createClient(any())).thenReturn(vaultClientUser2);
 
@@ -238,11 +373,11 @@ class CredentialManagerImplTest {
         @Test
         void addsScopesToExistingCredential() {
             var credential = newUserPassCredential();
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
 
             credentialManager.addCredentialScopes(credential.getId(), List.of(TEST_CREDENTIAL_SCOPE2));
 
-            var updated = vaultCredentialRepository.findCredentialOrThrow(credential.getId());
+            var updated = vaultCredentialRepository.findCredentialOrThrow(credential.getId(), pathOf(credential));
             assertThat(updated.getScopesRaw())
                     .containsExactlyInAnyOrder(TEST_CREDENTIAL_SCOPE1, TEST_CREDENTIAL_SCOPE2);
         }
@@ -251,23 +386,23 @@ class CredentialManagerImplTest {
         void removesScopesFromExistingCredential() {
             var credentialData = new CredentialDataUsernamePassword("alice", "secret");
             var credential = new Credential(null, "", List.of(TEST_CREDENTIAL_SCOPE1, TEST_CREDENTIAL_SCOPE2), credentialData);
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
 
             credentialManager.removeCredentialScopes(credential.getId(), List.of(TEST_CREDENTIAL_SCOPE1));
 
-            var updated = vaultCredentialRepository.findCredentialOrThrow(credential.getId());
+            var updated = vaultCredentialRepository.findCredentialOrThrow(credential.getId(), pathOf(credential));
             assertThat(updated.getScopesRaw()).containsExactly(TEST_CREDENTIAL_SCOPE2);
         }
 
         @Test
         void noOpWhenScopesEmpty() {
             var credential = newUserPassCredential();
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
 
             credentialManager.addCredentialScopes(credential.getId(), List.of());
             credentialManager.removeCredentialScopes(credential.getId(), List.of());
 
-            var updated = vaultCredentialRepository.findCredentialOrThrow(credential.getId());
+            var updated = vaultCredentialRepository.findCredentialOrThrow(credential.getId(), pathOf(credential));
             assertThat(updated.getScopesRaw()).containsExactly(TEST_CREDENTIAL_SCOPE1);
         }
     }
@@ -306,7 +441,7 @@ class CredentialManagerImplTest {
         void deletesLinkWhenPresent() {
             var credentialId = UUID.randomUUID();
             var credential = new Credential(credentialId, "dummy", List.of(TEST_CREDENTIAL_SCOPE1), new CredentialDataUsernamePassword("user", "pw"));
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
             var link = new CredentialEntityLink(11L, credentialId, TEST_ENTITY_TYPE, entityId.toString());
             when(credentialLinkJpaRepository.findByEntityIdAndEntityTypeAndCredentialId(entityId.toString(), TEST_ENTITY_TYPE, credentialId))
                     .thenReturn(List.of(link));
@@ -321,7 +456,7 @@ class CredentialManagerImplTest {
             // Arrange
             var credentialId = UUID.randomUUID();
             var credential = new Credential(credentialId, "dummy", List.of(), new CredentialDataUsernamePassword("user", "pw"));
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
             var link = new CredentialEntityLink(12L, credentialId, TEST_ENTITY_TYPE, entityId.toString());
             var userGroupLink = new CredentialEntityLink(13L, credentialId, CredentialsManagerImpl.USER_GROUP_ENTITY_TYPE, KeycloakTestContainer.TEST_USER1_GROUP_ID);
             when(credentialLinkJpaRepository.findByEntityIdAndEntityTypeAndCredentialId(entityId.toString(), TEST_ENTITY_TYPE, credentialId))
@@ -331,7 +466,7 @@ class CredentialManagerImplTest {
             credentialManager.deleteCredentialEntityLink(credentialId, TEST_ENTITY_TYPE, entityId.toString(), true);
             // Assert
             verify(credentialLinkJpaRepository).deleteAll(List.of(link));
-            assertThatThrownBy(() -> vaultCredentialRepository.findCredential(credentialId))
+            assertThatThrownBy(() -> vaultCredentialRepository.findCredential(credentialId, pathOf(credential)))
                     .isInstanceOf(CredentialNotFoundException.class);
 
         }
@@ -340,7 +475,7 @@ class CredentialManagerImplTest {
         void doesNotDeleteCredentialWhenNonUserGroupLinksRemain() {
             var credentialId = UUID.randomUUID();
             var credential = new Credential(credentialId, "dummy", List.of(TEST_CREDENTIAL_SCOPE1), new CredentialDataUsernamePassword("user", "pw"));
-            vaultCredentialRepository.saveCredential(credential, KeycloakTestContainer.TEST_USER1_GROUP_ID);
+            store(credential);
             var link = new CredentialEntityLink(14L, credentialId, TEST_ENTITY_TYPE, entityId.toString());
             var otherLink = new CredentialEntityLink(15L, credentialId, "OTHER_ENTITY", UUID.randomUUID().toString());
             when(credentialLinkJpaRepository.findByEntityIdAndEntityTypeAndCredentialId(entityId.toString(), TEST_ENTITY_TYPE, credentialId))
