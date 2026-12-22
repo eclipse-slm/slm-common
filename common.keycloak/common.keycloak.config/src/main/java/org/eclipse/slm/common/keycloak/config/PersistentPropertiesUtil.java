@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.*;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.module.kotlin.KotlinFeature;
+import tools.jackson.module.kotlin.KotlinModule;
 import org.apache.commons.io.FileUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +59,22 @@ public class PersistentPropertiesUtil {
     }
 
     /**
+     * Mapper for reading configuration files and values. It knows Kotlin classes (e.g. {@link KeycloakOidcConfig})
+     * and ignores unknown properties.
+     *
+     * @return the mapper
+     */
+    public static ObjectMapper createConfigMapper() {
+        return JsonMapper.builder()
+                .addModule(new KotlinModule.Builder()
+                        .enable(KotlinFeature.NullIsSameAsDefault)
+                        .disable(KotlinFeature.StrictNullChecks)
+                        .build())
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
+    }
+
+    /**
      * Load from file.
      *
      * @param <T>   the type parameter
@@ -66,9 +84,7 @@ public class PersistentPropertiesUtil {
      */
     public static <T> T loadFromFile(File file, Class<T> clazz) {
         try {
-            ObjectMapper mapper = JsonMapper.builder()
-                    .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                    .build();
+            ObjectMapper mapper = createConfigMapper();
             ObjectReader reader = mapper.readerFor(clazz);
             return reader.readValue(file);
         } catch (JacksonException e) {
